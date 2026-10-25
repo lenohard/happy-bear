@@ -18,6 +18,12 @@ POLARBEAR_LIBRARY_DB="$HOME/Library/Mobile Documents/iCloud~com~senaca~audiobook
   writes to it — it copies the database (plus `-wal`/`-shm`) into a snapshot and
   opens that snapshot read-only.
 - `POLARBEAR_LIBRARY_SNAPSHOT_DIR` (default `server/data/library`): snapshot location.
+- `POLARBEAR_MEDIA_ROOT` (recommended `/Volumes/PolarBearMedia`): local audio
+  mirror root. The server owns `manifest.sqlite` and `audio/` below this path.
+  It refuses a bulk download when free space is below the remaining library size.
+- `POLARBEAR_BAIDU_TOKEN_FILE` (default `~/Library/Application Support/PolarBear/credentials/baidu-token.json`): existing Baidu OAuth token file.
+  `BAIDU_CLIENT_ID` and `BAIDU_CLIENT_SECRET` are only needed when the access
+  token must be refreshed.
 
 The web client is served from the same process at `/` (files in `server/web`).
 
@@ -38,6 +44,10 @@ All under `/v1/library`:
 | `GET /tracks/{id}/transcript?fullText=1` | transcript segments |
 | `GET /tracks/{id}/text` | text track content |
 | `GET /tracks/{id}/playback` | playable source (`baidu` path or `external` URL) |
+| `GET /mirror/status` | local mirror counts, bytes, disk space, and readiness |
+| `POST /mirror/start` | enqueue all not-yet-downloaded Baidu tracks |
+| `POST /mirror/tracks/{id}/start` | enqueue one Baidu track |
+| `GET /tracks/{id}/audio` | local audio with HTTP Range support |
 | `GET /covers/{collectionId}` | cover image bytes |
 | `GET /cover?path=CollectionCovers/…` | cover image bytes by relative path |
 
@@ -80,5 +90,6 @@ tailscale serve --bg --https=8444 http://127.0.0.1:8082
 
 - Read-only: the server never writes to the iOS database. Playback progress and
   AI summaries are still written by the desktop app to the local iCloud library.
-- Baidu playback needs a Baidu session; the API only exposes the netdisk path,
-  so Baidu streaming remains a desktop-only feature.
+- Baidu files download asynchronously to `POLARBEAR_MEDIA_ROOT`; the web client
+  plays them only after the local copy is complete. Bulk start is blocked when
+  the target volume lacks enough free space.

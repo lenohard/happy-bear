@@ -59,6 +59,7 @@
 
   const state = {
     status: null,
+    mirror: null,
     folders: [],
     collectionCache: new Map(),
     trackCache: new Map(),
@@ -118,6 +119,17 @@
       return res.json();
     }, () => {
       throw new ApiError('无法连接到服务器，请检查网络或服务是否在运行。', 0, 'NETWORK');
+    });
+  }
+
+  function apiPost(path) {
+    return fetch(path, { method: 'POST', headers: { Accept: 'application/json' }, cache: 'no-store' }).then(async (res) => {
+      if (!res.ok) {
+        let message = `请求失败（HTTP ${res.status}）`;
+        try { const body = await res.json(); const payload = body && (body.error || body.detail || body); message = String((payload && payload.message) || message); } catch (err) { /* non-JSON error body */ }
+        throw new ApiError(message, res.status, 'HTTP_ERROR');
+      }
+      return res.json();
     });
   }
 
@@ -272,6 +284,15 @@
     bits.push(`<span>${Number(status.tracks) || 0} 个曲目</span>`);
     const snapshot = fmtDateTime(status.snapshotTime);
     if (snapshot) bits.push(`<span>快照 ${esc(snapshot)}</span>`);
+    const mirror = state.mirror;
+    if (mirror && mirror.total) {
+      bits.push(`<span>本地 ${mirror.complete}/${mirror.total}（${esc(fmtBytes(mirror.completeBytes) || '0 B')}）</span>`);
+      if (mirror.complete < mirror.total) {
+        bits.push(mirror.ready
+          ? '<button class="btn btn-sm" type="button" data-action="mirror-start">开始下载</button>'
+          : `<span class="bad">空间不足：需要 ${esc(fmtBytes(mirror.remainingBytes) || '未知')}，可用 ${esc(fmtBytes(mirror.freeBytes) || '未知')}</span>`);
+      }
+    }
     if (status.error) bits.push(`<span class="bad">${esc(status.error)}</span>`);
     strip.innerHTML = bits.join('');
   }
@@ -282,6 +303,12 @@
     } catch (err) {
       state.status = { dbReady: false, snapshotTime: null, sourceMtime: null, tracks: 0, collections: 0, error: err.message };
     }
+    renderStatus();
+  }
+
+  async function loadMirrorStatus() {
+    try { state.mirror = await apiGet('/v1/library/mirror/status'); }
+    catch (err) { state.mirror = null; }
     renderStatus();
   }
 
@@ -766,23 +793,18 @@
       await openTextModal(track);
       return;
     }
-    if (kind === 'baidu') {
-      showNotice('百度网盘曲目目前只能在桌面端播放，网页端暂不支持。', 'warn');
-      return;
-    }
     let source;
     try {
-      source = await apiGet(`/v1/library/tracks/${encodeURIComponent(track.id)}/playback`);
+      source = kind === 'baidu'
+        ? { kind: 'local', value: `/v1/library/tracks/${encodeURIComponent(track.id)}/audio` }
+        : await apiGet(`/v1/library/tracks/${encodeURIComponent(track.id)}/playback`);
     } catch (err) {
-      showNotice('无法获取播放地址：' + err.message);
+      if (err.code === 'MEDIA_NOT_DOWNLOADED') showNotice('这首曲目尚未下载到本地硬盘，请先点击底部「开始下载」。', 'warn');
+      else showNotice('无法获取播放地址：' + err.message);
       return;
     }
     if (!source || !source.value) {
       showNotice('这个曲目没有可用的播放地址。');
-      return;
-    }
-    if (source.kind === 'baidu') {
-      showNotice('百度网盘曲目目前只能在桌面端播放，网页端暂不支持。', 'warn');
       return;
     }
     startAudio(track, source.value);
@@ -1002,6 +1024,11 @@
       case 'retry':
         if (state.retry) state.retry();
         break;
+      case 'mirror-start':
+        target.disabled = true;
+        target.textContent = '下载已开始';
+        apiPost('/v1/library/mirror/start').then((status) => { state.mirror = status; renderStatus(); }).catch((err) => showNotice('启动下载失败：' + err.message, 'warn'));
+        break;
       case 'toggle':
         togglePlayback();
         break;
@@ -1069,7 +1096,7 @@
 
   async function bootstrap() {
     state.resume = loadResume();
-    await Promise.all([loadStatus(), loadFolders()]);
+    await Promise.all([loadStatus(), loadFolders(), loadMirrorStatus()]);
     renderSidebar();
     await renderRoute();
   }
@@ -1104,6 +1131,7 @@
   setInterval(() => {
     if (document.hidden) return;
     loadStatus();
+    loadMirrorStatus();
   }, 60000);
 
   boot();

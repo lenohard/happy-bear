@@ -16,19 +16,21 @@ import hashlib
 import logging
 import mimetypes
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .library import LibraryStore
+from .media_mirror import MediaMirror, media_type
 
 logger = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).parent.parent / "web"
 WEB_DIR.mkdir(parents=True, exist_ok=True)
 store = LibraryStore()
+mirror = MediaMirror(store)
 
 NO_STORE = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"}
 
@@ -103,6 +105,80 @@ def read_playback(track_id: str) -> dict[str, str]:
     return source
 
 
+def _range_response(path: Path, request: Request) -> StreamingResponse:
+    size = path.stat().st_size
+    range_header = request.headers.get("range")
+    start, end, status = 0, size - 1, 200
+    if range_header:
+        try:
+            unit, value = range_header.split("=", 1)
+            if unit != "bytes" or "," in value:
+                raise ValueError
+            first, last = value.split("-", 1)
+            if first:
+                start = int(first)
+                end = int(last) if last else size - 1
+            else:
+                length = int(last)
+                start = max(0, size - length)
+            if start < 0 or start >= size or end < start:
+                raise ValueError
+            end = min(end, size - 1)
+            status = 206
+        except ValueError:
+            return StreamingResponse(iter(()), status_code=416, headers={"Content-Range": f"bytes */{size}"})
+    length = end - start + 1
+
+    def chunks() -> Iterator[bytes]:
+        with path.open("rb") as handle:
+            handle.seek(start)
+            remaining = length
+            while remaining:
+                block = handle.read(min(1024 * 1024, remaining))
+                if not block:
+                    break
+                remaining -= len(block)
+                yield block
+
+    headers = {"Accept-Ranges": "bytes", "Content-Length": str(length), "Content-Disposition": "inline"}
+    if status == 206:
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    return StreamingResponse(chunks(), status_code=status, media_type=media_type(path), headers=headers)
+
+
+@router.get("/mirror/status")
+def read_mirror_status() -> dict[str, Any]:
+    return mirror.status()
+
+
+@router.post("/mirror/start")
+def start_mirror() -> dict[str, Any]:
+    try:
+        return mirror.start_all()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail={"code": "MEDIA_DISK_SPACE", "message": str(exc)})
+
+
+@router.post("/mirror/tracks/{track_id}/start")
+def start_track_mirror(track_id: str) -> dict[str, Any]:
+    try:
+        return mirror.start_one(track_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Track not found"})
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail={"code": "MEDIA_DISK_SPACE", "message": str(exc)})
+
+
+@router.get("/tracks/{track_id}/audio")
+def read_local_audio(track_id: str, request: Request) -> StreamingResponse:
+    path = mirror.local_path(track_id)
+    if path is None:
+        error = mirror.track_error(track_id)
+        message = error or "曲目尚未下载到本地硬盘"
+        raise HTTPException(status_code=409, detail={"code": "MEDIA_NOT_DOWNLOADED", "message": message})
+    return _range_response(path, request)
+
+
 @router.get("/covers/{collection_id}")
 def read_cover(collection_id: str) -> FileResponse:
     path = store.cover_path(collection_id)
@@ -136,6 +212,7 @@ def handle_http_exception(_: Request, exc: HTTPException) -> JSONResponse:
 @app.on_event("startup")
 def on_startup() -> None:
     store.initialize()
+    mirror.initialize()
     logger.info("library snapshot ready: %s", store.status().to_dict())
 
 

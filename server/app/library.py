@@ -509,6 +509,22 @@ class LibraryStore:
         if row["location_type"] == "external" and payload and isinstance(payload.get("url"), str):
             return {"kind": "external", "value": payload["url"]}
         return None
+    def baidu_tracks(self) -> list[dict[str, Any]]:
+        rows = self._query(
+            "SELECT t.id, t.collection_id, t.filename, t.display_name, t.file_size, t.checksum, "
+            "t.location_payload, c.title AS collection_title "
+            "FROM tracks t JOIN collections c ON c.id=t.collection_id "
+            "WHERE t.location_type='baidu' ORDER BY c.title COLLATE NOCASE, t.track_number"
+        )
+        result = []
+        for row in rows:
+            payload = _json_object(row.get("location_payload"))
+            path = payload.get("path") if payload else None
+            if isinstance(path, str) and path:
+                row["baidu_path"] = path
+                result.append(row)
+        return result
+
 
     def cover_path(self, collection_id: str) -> Path | None:
         row = self._query_one(
