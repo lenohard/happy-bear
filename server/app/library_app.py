@@ -169,6 +169,14 @@ def start_track_mirror(track_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail={"code": "MEDIA_DISK_SPACE", "message": str(exc)})
 
 
+
+@router.get("/mirror/tracks/{track_id}/status")
+def read_track_mirror_status(track_id: str) -> dict[str, Any]:
+    status = mirror.track_status(track_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Track not found"})
+    return status
+
 @router.get("/tracks/{track_id}/audio")
 def read_local_audio(track_id: str, request: Request) -> StreamingResponse:
     path = mirror.local_path(track_id)

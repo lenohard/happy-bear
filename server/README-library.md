@@ -47,6 +47,7 @@ All under `/v1/library`:
 | `GET /mirror/status` | local mirror counts, bytes, disk space, and readiness |
 | `POST /mirror/start` | enqueue all not-yet-downloaded Baidu tracks |
 | `POST /mirror/tracks/{id}/start` | enqueue one Baidu track |
+| `GET /mirror/tracks/{id}/status` | one track's download progress |
 | `GET /tracks/{id}/audio` | local audio with HTTP Range support |
 | `GET /covers/{collectionId}` | cover image bytes |
 | `GET /cover?path=CollectionCovers/…` | cover image bytes by relative path |

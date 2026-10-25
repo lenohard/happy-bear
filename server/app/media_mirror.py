@@ -172,6 +172,23 @@ class MediaMirror:
         self._submit(track_id)
         return self.status()
 
+    def track_status(self, track_id: str) -> dict | None:
+        self._sync_manifest()
+        with self._db() as db:
+            row = db.execute(
+                "SELECT track_id, status, downloaded_bytes, expected_bytes, error FROM media_files WHERE track_id=?",
+                (track_id,),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "trackId": row["track_id"],
+            "status": row["status"],
+            "downloadedBytes": int(row["downloaded_bytes"] or 0),
+            "expectedBytes": int(row["expected_bytes"] or 0),
+            "error": row["error"],
+        }
+
     def local_path(self, track_id: str) -> Path | None:
         with self._db() as db:
             row = db.execute("SELECT local_path,status FROM media_files WHERE track_id=?", (track_id,)).fetchone()

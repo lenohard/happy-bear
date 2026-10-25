@@ -768,6 +768,24 @@
     if (bar) bar.innerHTML = '';
   }
 
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  async function ensureLocalAudio(trackId) {
+    let status = await apiGet(`/v1/library/mirror/tracks/${encodeURIComponent(trackId)}/status`);
+    if (status.status === 'complete') return;
+    if (status.status !== 'downloading') await apiPost(`/v1/library/mirror/tracks/${encodeURIComponent(trackId)}/start`);
+    for (let attempt = 0; attempt < 3600; attempt += 1) {
+      await sleep(1000);
+      status = await apiGet(`/v1/library/mirror/tracks/${encodeURIComponent(trackId)}/status`);
+      if (status.status === 'complete') return;
+      if (status.status === 'failed') throw new ApiError(status.error || '下载失败。', 409, 'MEDIA_DOWNLOAD_FAILED');
+      const downloaded = fmtBytes(status.downloadedBytes) || '0 B';
+      const expected = fmtBytes(status.expectedBytes) || '未知大小';
+      showNotice(`正在下载：${downloaded} / ${expected}`, 'warn');
+    }
+    throw new ApiError('下载等待超时，请稍后重试。', 408, 'MEDIA_DOWNLOAD_TIMEOUT');
+  }
+
   /* ---------------- playback ---------------- */
 
   async function playTrack(trackId) {
@@ -795,12 +813,16 @@
     }
     let source;
     try {
-      source = kind === 'baidu'
-        ? { kind: 'local', value: `/v1/library/tracks/${encodeURIComponent(track.id)}/audio` }
-        : await apiGet(`/v1/library/tracks/${encodeURIComponent(track.id)}/playback`);
+      if (kind === 'baidu') {
+        showNotice('正在准备本地播放…', 'warn');
+        await ensureLocalAudio(track.id);
+        clearNotice();
+        source = { kind: 'local', value: `/v1/library/tracks/${encodeURIComponent(track.id)}/audio` };
+      } else {
+        source = await apiGet(`/v1/library/tracks/${encodeURIComponent(track.id)}/playback`);
+      }
     } catch (err) {
-      if (err.code === 'MEDIA_NOT_DOWNLOADED') showNotice('这首曲目尚未下载到本地硬盘，请先点击底部「开始下载」。', 'warn');
-      else showNotice('无法获取播放地址：' + err.message);
+      showNotice('无法准备播放：' + err.message, 'warn');
       return;
     }
     if (!source || !source.value) {
