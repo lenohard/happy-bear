@@ -19,11 +19,12 @@ POLARBEAR_LIBRARY_DB="$HOME/Library/Mobile Documents/iCloud~com~senaca~audiobook
   opens that snapshot read-only.
 - `POLARBEAR_LIBRARY_SNAPSHOT_DIR` (default `server/data/library`): snapshot location.
 - `POLARBEAR_MEDIA_ROOT` (recommended `/Volumes/PolarBearMedia`): local audio
-  mirror root. The server owns `manifest.sqlite` and `audio/` below this path.
-  It refuses a bulk download when free space is below the remaining library size.
+  mirror root. The server owns `audio/` below this path.
+- `POLARBEAR_MEDIA_MANIFEST` (default local `server/data/media/manifest.sqlite`):
+  download manifest. Keep this SQLite file on a local filesystem, not a network
+  mounted external volume.
 - `POLARBEAR_BAIDU_TOKEN_FILE` (default `~/Library/Application Support/PolarBear/credentials/baidu-token.json`): existing Baidu OAuth token file.
-  `BAIDU_CLIENT_ID` and `BAIDU_CLIENT_SECRET` are only needed when the access
-  token must be refreshed.
+  `BAIDU_CLIENT_ID` and `BAIDU_CLIENT_SECRET` are only needed when the access token must be refreshed.
 
 The web client is served from the same process at `/` (files in `server/web`).
 

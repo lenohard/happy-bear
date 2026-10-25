@@ -96,7 +96,8 @@ class MediaMirror:
         configured = os.environ.get("POLARBEAR_MEDIA_ROOT")
         self.root = Path(configured).expanduser() if configured else DEFAULT_ROOT
         self.audio_root = self.root / "audio"
-        self.db_path = self.root / "manifest.sqlite"
+        manifest = os.environ.get("POLARBEAR_MEDIA_MANIFEST")
+        self.db_path = Path(manifest).expanduser() if manifest else DEFAULT_ROOT / "manifest.sqlite"
         self.store = store
         self.client = BaiduClient()
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="polarbear-download")
