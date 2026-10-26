@@ -162,7 +162,16 @@ class LibraryStore:
         return "|".join(parts)
 
     def initialize(self) -> None:
-        self.refresh(force=False)
+        status = self.refresh(force=False)
+        if status.db_ready or not self.snapshot.exists():
+            return
+        try:
+            self._reopen()
+            self._snapshot_time = int(self.snapshot.stat().st_mtime * 1000)
+            self._error = None
+            logger.warning("library source unavailable; using existing snapshot: %s", self.snapshot)
+        except Exception:
+            logger.exception("existing library snapshot is unusable")
 
     def refresh(self, force: bool = True) -> LibraryStatus:
         with self._lock:
