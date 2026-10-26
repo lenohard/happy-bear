@@ -177,6 +177,21 @@ def read_track_mirror_status(track_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Track not found"})
     return status
 
+@router.get("/mirror/files")
+def read_mirror_files() -> list[dict[str, Any]]:
+    return mirror.files()
+
+
+@router.delete("/mirror/files/{track_id}")
+def delete_mirror_file(track_id: str) -> dict[str, Any]:
+    try:
+        return mirror.delete(track_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "本地资源不存在"})
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail={"code": "MEDIA_DELETE_FAILED", "message": str(exc)})
+
+
 @router.get("/tracks/{track_id}/audio")
 def read_local_audio(track_id: str, request: Request) -> StreamingResponse:
     path = mirror.local_path(track_id)

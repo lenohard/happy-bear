@@ -648,6 +648,18 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
 .player-timeline input[type="range"] { flex: 1; min-width: 60px; accent-color: var(--accent); height: var(--tap); }
 .player-time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
+.storage-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 20px 0; }
+.storage-summary > div { display: flex; flex-direction: column; gap: 5px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.storage-summary span { color: var(--muted); font-size: 14px; }
+.storage-summary strong { font-size: 18px; }
+.local-files { display: grid; gap: 8px; }
+.local-file { display: flex; align-items: center; gap: 14px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.local-file-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.local-file-info strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.local-file-info span { color: var(--muted); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.btn-danger { color: #f0a8a8; border-color: var(--danger-border); }
+.btn-danger:hover { background: var(--danger-bg); }
+
 /* ---------- Status strip ---------- */
 
 .status-strip {

@@ -121,7 +121,6 @@
       throw new ApiError('无法连接到服务器，请检查网络或服务是否在运行。', 0, 'NETWORK');
     });
   }
-
   function apiPost(path) {
     return fetch(path, { method: 'POST', headers: { Accept: 'application/json' }, cache: 'no-store' }).then(async (res) => {
       if (!res.ok) {
@@ -132,6 +131,19 @@
       return res.json();
     });
   }
+
+
+  function apiDelete(path) {
+    return fetch(path, { method: 'DELETE', headers: { Accept: 'application/json' }, cache: 'no-store' }).then(async (res) => {
+      if (!res.ok) {
+        let message = `请求失败（HTTP ${res.status}）`;
+        try { const body = await res.json(); const payload = body && (body.error || body.detail || body); message = String((payload && payload.message) || message); } catch (err) { /* non-JSON error body */ }
+        throw new ApiError(message, res.status, 'HTTP_ERROR');
+      }
+      return res.json();
+    });
+  }
+
 
   /* ---------------- local storage ---------------- */
 
@@ -186,6 +198,7 @@
     if (segments[0] === 'continue') return { name: 'continue', ...base };
     if (segments[0] === 'favorites') return { name: 'favorites', ...base };
     if (segments[0] === 'archived') return { name: 'archived', ...base };
+    if (segments[0] === 'local') return { name: 'local', ...base };
     if (segments[0] === 'search') return { name: 'search', ...base };
     if (segments[0] === 'track') return { name: 'track', folderId: '', id: segments[1] || '', query };
     return { name: 'library', ...base };
@@ -287,11 +300,6 @@
     const mirror = state.mirror;
     if (mirror && mirror.total) {
       bits.push(`<span>本地 ${mirror.complete}/${mirror.total}（${esc(fmtBytes(mirror.completeBytes) || '0 B')}）</span>`);
-      if (mirror.complete < mirror.total) {
-        bits.push(mirror.ready
-          ? '<button class="btn btn-sm" type="button" data-action="mirror-start">开始下载</button>'
-          : `<span class="bad">空间不足：需要 ${esc(fmtBytes(mirror.remainingBytes) || '未知')}，可用 ${esc(fmtBytes(mirror.freeBytes) || '未知')}</span>`);
-      }
     }
     if (status.error) bits.push(`<span class="bad">${esc(status.error)}</span>`);
     strip.innerHTML = bits.join('');
@@ -578,6 +586,26 @@
         : emptyHtml('没有归档内容', '归档的合集会显示在这里。'));
     hydrateCovers(root);
     renderSidebar();
+  };
+
+  views.local = async function () {
+    const root = $('#view-root');
+    root.innerHTML = loadingHtml('正在加载本地资源…');
+    const [mirror, files] = await Promise.all([
+      apiGet('/v1/library/mirror/status'),
+      apiGet('/v1/library/mirror/files')
+    ]);
+    state.mirror = mirror;
+    const complete = files.filter((file) => file.status === 'complete');
+    const active = files.filter((file) => file.status !== 'complete');
+    const rows = complete.map((file) => `<div class="local-file">
+      <div class="local-file-info"><strong>${esc(file.title)}</strong><span>${esc(file.collectionTitle || file.filename || '')} · ${esc(fmtBytes(file.downloadedBytes) || '未知大小')}</span></div>
+      <button class="btn btn-sm btn-danger" type="button" data-action="local-delete" data-id="${esc(file.trackId)}">删除本地文件</button>
+    </div>`).join('');
+    const pending = active.length ? `<p class="detail-sub">${active.length} 个资源正在下载或等待处理。</p>` : '';
+    root.innerHTML = `<div class="heading"><h1>本地资源</h1><p>已下载的音频保存在服务器本地，可随时删除以释放空间。</p></div>
+      <section class="storage-summary"><div><span>已下载</span><strong>${complete.length} 首 · ${esc(fmtBytes(mirror.completeBytes) || '0 B')}</strong></div><div><span>磁盘可用</span><strong>${esc(fmtBytes(mirror.freeBytes) || '未知')}</strong></div></section>
+      ${pending}${complete.length ? `<div class="local-files">${rows}</div>` : emptyHtml('暂无本地资源', '播放百度曲目时会按需下载。')}`;
   };
 
   views.search = async function (route) {
@@ -1039,6 +1067,19 @@
         break;
       case 'play':
         playTrack(id);
+        break;
+      case 'local-delete':
+        if (!window.confirm('删除这份本地音频？之后仍可重新下载。')) break;
+        target.disabled = true;
+        target.textContent = '删除中…';
+        apiDelete('/v1/library/mirror/files/' + encodeURIComponent(id)).then(() => {
+          loadMirrorStatus();
+          renderRoute();
+        }).catch((err) => {
+          target.disabled = false;
+          target.textContent = '删除本地文件';
+          showNotice('删除失败：' + err.message, 'warn');
+        });
         break;
       case 'more-tracks':
         loadMoreTracks();

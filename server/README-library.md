@@ -28,7 +28,13 @@ POLARBEAR_LIBRARY_DB="$HOME/Library/Mobile Documents/iCloud~com~senaca~audiobook
 
 The web client is served from the same process at `/` (files in `server/web`).
 
-## Endpoints
+Local media management:
+
+- `GET /v1/library/mirror/files` lists downloaded and in-progress local media.
+- `DELETE /v1/library/mirror/files/{trackId}` removes one downloaded audio file and
+  marks it available for download again. The web client exposes these controls under
+  **本地资源**.
+
 
 All under `/v1/library`:
 

@@ -190,6 +190,49 @@ class MediaMirror:
             "error": row["error"],
         }
 
+    def files(self) -> list[dict]:
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT track_id, local_path, status, downloaded_bytes, expected_bytes, updated_at "
+                "FROM media_files WHERE status != 'pending' ORDER BY updated_at DESC"
+            ).fetchall()
+        result = []
+        for row in rows:
+            detail = self.store.track_detail(row["track_id"])
+            track = detail.get("track") if detail else None
+            result.append({
+                "trackId": row["track_id"],
+                "title": (track or {}).get("displayName") or (track or {}).get("filename") or row["track_id"],
+                "filename": (track or {}).get("filename"),
+                "collectionTitle": (detail or {}).get("collection", {}).get("title") if detail else None,
+                "localPath": row["local_path"],
+                "status": row["status"],
+                "downloadedBytes": int(row["downloaded_bytes"] or 0),
+                "expectedBytes": int(row["expected_bytes"] or 0),
+                "updatedAt": row["updated_at"],
+            })
+        return result
+
+    def delete(self, track_id: str) -> dict:
+        with self._lock:
+            if track_id in self._active:
+                raise RuntimeError("这首曲目正在下载，请稍后再删除")
+        with self._db() as db:
+            row = db.execute("SELECT local_path FROM media_files WHERE track_id=?", (track_id,)).fetchone()
+            if not row:
+                raise KeyError(track_id)
+            db.execute(
+                "UPDATE media_files SET status='pending', downloaded_bytes=0, error=NULL, updated_at=? WHERE track_id=?",
+                (time.time(), track_id),
+            )
+            db.commit()
+        target = self.root / row["local_path"]
+        if target.parent.resolve() != self.audio_root.resolve() and self.audio_root.resolve() not in target.resolve().parents:
+            raise RuntimeError("本地资源路径无效")
+        target.unlink(missing_ok=True)
+        target.with_suffix(target.suffix + ".part").unlink(missing_ok=True)
+        return {"trackId": track_id, "deleted": True}
+
     def local_path(self, track_id: str) -> Path | None:
         with self._db() as db:
             row = db.execute("SELECT local_path,status FROM media_files WHERE track_id=?", (track_id,)).fetchone()
