@@ -78,6 +78,11 @@ Covers are copied once out of iCloud into `server/data/covers` (dataless
 `CollectionCovers` files raise `Errno 11` on read), then served with a long
 browser cache; the URL carries the source timestamp so replaced covers refresh.
 
+Playback publishes to the Media Session API (lock-screen/headphone title,
+artist, cover, ±15/30 s, seek, next/previous within the loaded list), asks for
+persistent storage at boot, and shows an "add to Home Screen" hint on iOS
+Safari that keeps background audio and cached audio stable.
+
 Collection pages expose per-track `同步` (fetch the audio into the server media
 root) and `下载` (save it to the current device), plus `选择` for multi-select
 batches, `同步合集` for a whole collection, and `打包下载` for a single zip.

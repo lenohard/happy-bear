@@ -330,6 +330,19 @@
 
   /* ---------------- covers ---------------- */
 
+  function coverSrc(collection) {
+    if (!collection || !collection.id) return '';
+    const cover = collection.cover || null;
+    if (!cover || cover.kind !== 'image') return '';
+    const data = cover.data || null;
+    // The source filename embeds a timestamp; using it as a query keeps the
+    // week-long browser cache valid while still picking up replaced covers.
+    const relative = data && data.relativePath ? String(data.relativePath) : '';
+    const stamp = relative ? relative.replace(/\.[^.]+$/, '').split('-').pop() : '';
+    const version = stamp ? `?v=${encodeURIComponent(stamp)}` : '';
+    return `/v1/library/covers/${encodeURIComponent(collection.id)}${version}`;
+  }
+
   function coverHtml(collection) {
     if (!collection || !collection.id) return '<div class="cover cover-placeholder">🐻</div>';
     const title = collection.title || '封面';
@@ -341,15 +354,10 @@
         return `<div class="cover" style="background:${esc(color)}" role="img" aria-label="${esc(title)}"></div>`;
       }
     }
-    // The source filename embeds a timestamp; using it as a query keeps the
-    // week-long browser cache valid while still picking up replaced covers.
-    const relative = data && data.relativePath ? String(data.relativePath) : '';
-    const stamp = relative ? relative.replace(/\.[^.]+$/, '').split('-').pop() : '';
-    const version = stamp ? `?v=${encodeURIComponent(stamp)}` : '';
     // A plain <img> lets the browser cache covers; the server serves them from
     // its own copy of the iCloud file and sends a week-long `Cache-Control`.
     return `<img class="cover" data-cover="${esc(collection.id)}" alt="${esc(title)}" loading="lazy" decoding="async"
-      src="/v1/library/covers/${encodeURIComponent(collection.id)}${version}">`;
+      src="${esc(coverSrc(collection))}">`;
   }
 
   function replaceWithPlaceholder(image) {
@@ -367,6 +375,48 @@
       image.dataset.coverBound = '1';
       image.addEventListener('error', () => replaceWithPlaceholder(image), { once: true });
     });
+  }
+
+  /* ---------------- install hint / storage ---------------- */
+
+  const INSTALL_HINT_KEY = 'polarbear-install-hint';
+
+  function isStandalone() {
+    const standalone = Boolean(window.navigator.standalone);
+    const displayMode = window.matchMedia && window.matchMedia('(display-mode: standalone)').matches;
+    return standalone || Boolean(displayMode);
+  }
+
+  function isIosDevice() {
+    return /iPad|iPhone|iPod/.test(navigator.userAgent)
+      || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }
+
+  function installHintHtml() {
+    if (!isIosDevice() || isStandalone()) return '';
+    try {
+      const dismissed = Number(localStorage.getItem(INSTALL_HINT_KEY)) || 0;
+      if (dismissed && Date.now() - dismissed < 30 * 24 * 60 * 60 * 1000) return '';
+    } catch (err) {
+      return '';
+    }
+    return `<div class="install-hint">
+      <div class="install-hint-text"><strong>添加到主屏幕</strong>
+        <span>Safari「分享」→「添加到主屏幕」后，锁屏仍可后台播放，离线缓存也更稳。</span></div>
+      <button class="icon-btn" type="button" data-action="dismiss-install" aria-label="不再提示">✕</button>
+    </div>`;
+  }
+
+  /* Script-writable storage is evicted without interaction; ask for the
+     persistent bucket so cached audio survives. */
+  async function ensurePersistentStorage() {
+    try {
+      if (!navigator.storage || !navigator.storage.persisted) return;
+      if (await navigator.storage.persisted()) return;
+      await navigator.storage.persist();
+    } catch (err) {
+      /* Best effort: Safari grants this only to installed web apps. */
+    }
   }
 
   /* ---------------- shared templates ---------------- */
@@ -470,6 +520,7 @@
     const title = route.folderId === '__other__' ? '未分类' : (folderName(route.folderId) || '书库');
     const subtitle = route.folderId ? `${collections.length} 个合集` : `${collections.length} 个合集 · 共 ${Number(state.status && state.status.tracks) || 0} 个曲目`;
     root.innerHTML = `<div class="heading"><h1>${esc(title)}</h1><p>${esc(subtitle)}</p></div>` +
+      installHintHtml() +
       (collections.length
         ? `<div class="grid">${collections.map(collectionCardHtml).join('')}</div>`
         : emptyHtml('暂无合集', '这个位置还没有可浏览的有声书。'));
@@ -1074,16 +1125,119 @@
     }
   }
 
+  /* ---------------- media session (lock screen / headphones) ---------------- */
+
+  const mediaSessionSupported = typeof navigator !== 'undefined' && 'mediaSession' in navigator;
+
+  function playlistNeighbors(trackId) {
+    const items = state.tracks.items || [];
+    const index = items.findIndex((item) => item.id === trackId);
+    if (index < 0) return { previous: null, next: null };
+    return {
+      previous: index > 0 ? items[index - 1].id : null,
+      next: index + 1 < items.length ? items[index + 1].id : null
+    };
+  }
+
+  function seekTo(seconds) {
+    if (!state.player.track) return;
+    const duration = isFinite(audio.duration) && audio.duration > 0 ? audio.duration : null;
+    const target = Math.max(0, duration ? Math.min(seconds, Math.max(0, duration - 1)) : seconds);
+    try { audio.currentTime = target; } catch (err) { return; }
+    state.player.pendingResume = null;
+    updatePlayerProgress();
+    updateMediaSessionPosition(true);
+  }
+
+  function seekBy(delta) {
+    if (!state.player.track) return;
+    seekTo((audio.currentTime || 0) + delta);
+  }
+
+  function updateMediaSession() {
+    if (!mediaSessionSupported) return;
+    const session = navigator.mediaSession;
+    const track = state.player.track;
+    if (!track) {
+      session.metadata = null;
+      session.playbackState = 'none';
+      return;
+    }
+    const collection = state.collectionCache.get(track.collectionId) || null;
+    const artwork = collection ? coverSrc(collection) : '';
+    const album = track.chapter || (collection && collection.title) || 'PolarBear';
+    try {
+      session.metadata = new MediaMetadata({
+        title: track.displayName || track.filename || '未命名曲目',
+        artist: (collection && collection.title) || track.filename || 'PolarBear',
+        album,
+        artwork: artwork ? [{ src: artwork }] : []
+      });
+    } catch (err) {
+      /* MediaMetadata missing on old WebKit — lock screen falls back to the URL title. */
+    }
+    const neighbors = playlistNeighbors(track.id);
+    try {
+      session.setActionHandler('nexttrack', neighbors.next ? () => { playTrack(neighbors.next, true); } : null);
+      session.setActionHandler('previoustrack', neighbors.previous ? () => { playTrack(neighbors.previous, true); } : null);
+    } catch (err) {
+      /* Actions are optional. */
+    }
+    updateMediaSessionPosition(true);
+  }
+
+  let mediaSessionSyncedAt = 0;
+
+  function updateMediaSessionPosition(force) {
+    if (!mediaSessionSupported) return;
+    const session = navigator.mediaSession;
+    if (typeof session.setPositionState !== 'function') return;
+    if (!state.player.track) return;
+    const now = Date.now();
+    if (!force && now - mediaSessionSyncedAt < 1000) return;
+    const duration = isFinite(audio.duration) && audio.duration > 0
+      ? audio.duration
+      : Number(state.player.track.duration) || 0;
+    if (!duration) return;
+    mediaSessionSyncedAt = now;
+    const position = Math.max(0, Math.min(Number(audio.currentTime) || 0, duration));
+    try {
+      session.setPositionState({ duration, playbackRate: audio.playbackRate || 1, position });
+    } catch (err) {
+      /* Out-of-range values throw on Safari; the next tick retries. */
+    }
+  }
+
+  function updateMediaSessionState() {
+    if (!mediaSessionSupported) return;
+    navigator.mediaSession.playbackState = state.player.playing ? 'playing' : (state.player.track ? 'paused' : 'none');
+  }
+
+  function registerMediaSession() {
+    if (!mediaSessionSupported) return;
+    const session = navigator.mediaSession;
+    const handlers = {
+      play: () => { if (audio.paused) audio.play().catch(() => showNotice('播放失败，请检查网络连接。')); },
+      pause: () => { audio.pause(); },
+      seekbackward: (details) => seekBy(-Math.abs((details && details.seekOffset) || 15)),
+      seekforward: (details) => seekBy(Math.abs((details && details.seekOffset) || 30)),
+      seekto: (details) => { if (details && typeof details.seekTime === 'number') seekTo(details.seekTime); }
+    };
+    Object.keys(handlers).forEach((action) => {
+      try { session.setActionHandler(action, handlers[action]); } catch (err) { /* unsupported action */ }
+    });
+  }
+
   /* ---------------- playback ---------------- */
 
-  async function playTrack(trackId) {
+  async function playTrack(trackId, autoplay) {
     const track = state.trackCache.get(trackId);
     if (!track) {
       try {
         const detail = await apiGet(`/v1/library/tracks/${encodeURIComponent(trackId)}`);
         if (!detail || !detail.track) throw new ApiError('未找到该曲目。', 404, 'NOT_FOUND');
         cacheTrack(detail.track);
-        playTrack(trackId);
+        playTrack(trackId, autoplay);
         return;
       } catch (err) {
         showNotice('无法加载曲目：' + err.message);
@@ -1118,6 +1272,7 @@
       return;
     }
     startAudio(track, source.localUrl || source.value);
+    if (autoplay) audio.play().catch(() => showNotice('播放失败，请检查网络连接。'));
   }
 
   function startAudio(track, url) {
@@ -1133,6 +1288,8 @@
     state.player.pendingResume = pending;
     audio.src = url;
     renderPlayer();
+    updateMediaSession();
+    updateMediaSessionState();
   }
 
   function renderPlayer() {
@@ -1236,16 +1393,27 @@
     }
     updatePlayerProgress();
   });
-  audio.addEventListener('timeupdate', updatePlayerProgress);
-  audio.addEventListener('play', () => { state.player.playing = true; renderPlayer(); });
+  audio.addEventListener('timeupdate', () => {
+    updatePlayerProgress();
+    updateMediaSessionPosition(false);
+  });
+  audio.addEventListener('play', () => {
+    state.player.playing = true;
+    renderPlayer();
+    updateMediaSessionState();
+    updateMediaSessionPosition(true);
+  });
+  audio.addEventListener('loadedmetadata', updateMediaSessionPosition);
   audio.addEventListener('pause', () => {
     state.player.playing = false;
     renderPlayer();
+    updateMediaSessionState();
     if (state.player.track) rememberPosition(state.player.track.id, audio.currentTime, isFinite(audio.duration) ? audio.duration : null);
   });
   audio.addEventListener('ended', () => {
     state.player.playing = false;
     renderPlayer();
+    updateMediaSessionState();
     if (state.player.track) rememberPosition(state.player.track.id, 0, isFinite(audio.duration) ? audio.duration : null);
   });
   audio.addEventListener('error', () => {
@@ -1260,6 +1428,8 @@
     if (!state.player.track || audio.paused) return;
     rememberPosition(state.player.track.id, audio.currentTime, isFinite(audio.duration) ? audio.duration : null);
   }, 3000);
+
+  registerMediaSession();
 
   /* ---------------- text modal ---------------- */
 
@@ -1364,6 +1534,12 @@
         target.disabled = true;
         exportCollection(id).finally(() => { target.disabled = false; });
         break;
+      case 'dismiss-install': {
+        const hint = target.closest('.install-hint');
+        try { localStorage.setItem(INSTALL_HINT_KEY, String(Date.now())); } catch (err) { /* ignore */ }
+        if (hint) hint.remove();
+        break;
+      }
       case 'selection-toggle':
         setSelectionMode(true);
         break;
@@ -1492,6 +1668,7 @@
   /* ---------------- boot ---------------- */
 
   function boot() {
+    ensurePersistentStorage();
     // The app container may still carry a stale `hidden` attribute from a
     // cached index.html. Clear it here so the client never renders blank.
     const app = $('#app');

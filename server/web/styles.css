@@ -371,6 +371,23 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
 .badge.star { color: var(--star); border-color: #5a4422; background: #33280f; }
 .badge.archived { color: var(--danger); border-color: var(--danger-border); background: var(--danger-bg); }
 
+/* ---------- Install hint ---------- */
+
+.install-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+}
+
+.install-hint-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.install-hint-text strong { font-size: 15px; font-weight: 600; }
+.install-hint-text span { color: var(--muted); font-size: 14px; line-height: 1.5; }
+
 /* ---------- Track rows ---------- */
 
 .seg {
