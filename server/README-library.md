@@ -64,7 +64,7 @@ All under `/v1/library`:
 | `GET /mirror/statuses?ids=` or `?collectionId=&archivedOnly=` | batched download state for row badges |
 | `GET /mirror/tracks/{id}/status` | one track's download progress |
 | `GET /tracks/{id}/audio` | local audio with HTTP Range support |
-| `GET /covers/{collectionId}` | cover image bytes |
+| `GET /covers/{collectionId}` | cover image bytes from `server/data/covers` (week-long `Cache-Control`) |
 | `GET /cover?path=CollectionCovers/…` | cover image bytes by relative path |
 
 Errors are JSON: `{"error":{"code":"…","message":"…"}}`.
@@ -73,6 +73,10 @@ Errors are JSON: `{"error":{"code":"…","message":"…"}}`.
 
 `server/web` is a dependency-free, responsive client (phone + desktop). It talks
 to the API on the same origin — no token, no login screen.
+
+Covers are copied once out of iCloud into `server/data/covers` (dataless
+`CollectionCovers` files raise `Errno 11` on read), then served with a long
+browser cache; the URL carries the source timestamp so replaced covers refresh.
 
 Collection pages expose per-track `同步` (fetch the audio into the server media
 root) and `下载` (save it to the current device), plus `选择` for multi-select

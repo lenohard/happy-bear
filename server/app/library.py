@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+import subprocess
 import threading
 import time
 from typing import Any
@@ -28,6 +29,9 @@ DEFAULT_SOURCE = (
     / "Library/Mobile Documents/iCloud~com~senaca~audiobookplayer/Documents/library.sqlite"
 )
 SIDECARS = ("", "-wal", "-shm")
+COVER_CACHE = Path(
+    os.environ.get("POLARBEAR_COVER_CACHE") or Path(__file__).parent.parent / "data" / "covers"
+)
 
 
 def source_path() -> Path:
@@ -601,28 +605,92 @@ class LibraryStore:
         return result
 
 
-    def cover_path(self, collection_id: str) -> Path | None:
+    def cover_file(self, collection_id: str) -> Path | None:
+        """Cover bytes from the server cache, filling it from iCloud on first use.
+
+        iCloud evicts `CollectionCovers` on this machine, and `stat`/`read` on a
+        dataless file raises `OSError: [Errno 11] Resource deadlock avoided`, so
+        every cover is copied once into `COVER_CACHE` and served from there. The
+        cache key is the source filename (it embeds a timestamp), so a replaced
+        cover is picked up automatically.
+        """
         row = self._query_one(
             "SELECT cover_kind, cover_data FROM collections WHERE id=?", (collection_id,)
         )
         if not row or row.get("cover_kind") != "image":
             return None
-        payload = _json_object(row.get("cover_data"))
-        if not payload:
-            return None
+        payload = _json_object(row.get("cover_data")) or {}
         relative = payload.get("relativePath")
         if not isinstance(relative, str) or not relative:
             return None
-        return self._resolve_cover(relative)
+        name = Path(relative.replace("\\", "/")).name
+        if not name or not name.startswith(collection_id) or "/" in name:
+            return None
+        cached = COVER_CACHE / name
+        if cached.is_file():
+            return cached
+        source = self._resolve_cover(relative)
+        if source is None:
+            return None
+        return self._cache_cover(collection_id, source, name)
 
     def cover_by_path(self, relative_path: str) -> Path | None:
         if not relative_path:
             return None
         return self._resolve_cover(relative_path)
 
+    def _cache_cover(self, collection_id: str, source: Path, name: str) -> Path | None:
+        data = self._read_cover_bytes(source)
+        if data is None:
+            return None
+        COVER_CACHE.mkdir(parents=True, exist_ok=True)
+        target = COVER_CACHE / name
+        temp = target.with_suffix(target.suffix + ".part")
+        temp.write_bytes(data)
+        os.replace(temp, target)
+        for stale in COVER_CACHE.glob(f"{collection_id}-*"):
+            if stale != target:
+                stale.unlink(missing_ok=True)
+        return target
+
+    def _read_cover_bytes(self, source: Path) -> bytes | None:
+        """Read a cover, asking CloudDocs to fetch it when it is still dataless."""
+        for attempt in range(4):
+            try:
+                return source.read_bytes()
+            except OSError as exc:
+                if attempt == 3:
+                    logger.warning("cover unreadable: %s (%s)", source, exc)
+                    return None
+                self._materialize(source.parent if attempt == 0 else source)
+                time.sleep(0.6 * (attempt + 1))
+        return None
+
     def _resolve_cover(self, relative_path: str) -> Path | None:
         root = self.source.parent.resolve()
         candidate = (root / relative_path).resolve()
         if candidate != root and not candidate.is_relative_to(root):
             return None
-        return candidate if candidate.exists() else None
+        if self._exists(candidate):
+            return candidate
+        self._materialize(candidate)
+        return candidate if self._exists(candidate) else None
+
+    @staticmethod
+    def _exists(path: Path) -> bool:
+        try:
+            return path.is_file()
+        except OSError:
+            return False
+
+    @staticmethod
+    def _materialize(path: Path) -> None:
+        """Ask CloudDocs to download an evicted item before giving up."""
+        try:
+            subprocess.run(
+                ["/usr/bin/brctl", "download", str(path)],
+                capture_output=True,
+                timeout=20,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.warning("brctl download failed: %s (%s)", path, exc)

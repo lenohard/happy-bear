@@ -391,12 +391,15 @@ def read_local_audio(track_id: str, request: Request) -> StreamingResponse:
     return _range_response(path, request)
 
 
+COVER_CACHE_HEADERS = {"Cache-Control": "public, max-age=604800"}
+
+
 @router.get("/covers/{collection_id}")
 def read_cover(collection_id: str) -> FileResponse:
-    path = store.cover_path(collection_id)
+    path = store.cover_file(collection_id)
     if path is None:
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Cover not found"})
-    return FileResponse(path)
+    return FileResponse(path, headers=COVER_CACHE_HEADERS)
 
 
 @router.get("/cover")
@@ -404,7 +407,7 @@ def read_cover_by_path(path: str) -> FileResponse:
     resolved = store.cover_by_path(path)
     if resolved is None:
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Cover not found"})
-    return FileResponse(resolved)
+    return FileResponse(resolved, headers=COVER_CACHE_HEADERS)
 
 
 app = FastAPI(title="PolarBear Library API", version="0.1.0")

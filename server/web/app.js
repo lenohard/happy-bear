@@ -72,7 +72,6 @@
     local: new Map(),
     pollTimer: null,
     player: { track: null, subtitle: '', source: '', playing: false, pendingResume: null, scrubbing: false },
-    coverUrls: new Map(),
     lastSearch: null
   };
 
@@ -333,56 +332,41 @@
 
   function coverHtml(collection) {
     if (!collection || !collection.id) return '<div class="cover cover-placeholder">🐻</div>';
-    return `<div class="cover cover-placeholder" data-cover="${esc(collection.id)}" data-cover-title="${esc(collection.title || '封面')}">🐻</div>`;
-  }
-
-  function replaceCover(node, url, title) {
-    if (!node.parentNode) return;
-    const img = document.createElement('img');
-    img.className = 'cover';
-    img.alt = title || '封面';
-    img.decoding = 'async';
-    img.src = url;
-    node.parentNode.replaceChild(img, node);
-  }
-
-  function fallbackCover(node, id, title) {
-    if (!node.parentNode) return;
-    const img = document.createElement('img');
-    img.className = 'cover';
-    img.alt = title || '封面';
-    img.decoding = 'async';
-    img.addEventListener('error', () => {
-      if (img.parentNode) img.parentNode.replaceChild(node, img);
-    }, { once: true });
-    img.src = `/v1/library/covers/${encodeURIComponent(id)}`;
-    node.parentNode.replaceChild(img, node);
-  }
-
-  /* Covers are plain same-origin GETs, so a plain <img src> works. */
-  async function loadCover(node) {
-    const id = node.dataset.cover;
-    const title = node.dataset.coverTitle || '封面';
-    const cached = state.coverUrls.get(id);
-    if (cached) { replaceCover(node, cached, title); return; }
-    try {
-      const res = await fetch(`/v1/library/covers/${encodeURIComponent(id)}`, { cache: 'no-store' });
-      if (!res.ok) throw new Error(String(res.status));
-      const type = res.headers.get('content-type') || '';
-      if (type && !type.startsWith('image/')) throw new Error('unexpected content type');
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const previous = state.coverUrls.get(id);
-      state.coverUrls.set(id, url);
-      if (previous) URL.revokeObjectURL(previous);
-      replaceCover(node, url, title);
-    } catch (err) {
-      fallbackCover(node, id, title);
+    const title = collection.title || '封面';
+    const cover = collection.cover || null;
+    const data = (cover && cover.data) || null;
+    if (cover && cover.kind === 'solid') {
+      const color = (data && data.colorHex) || cover.dominantColor;
+      if (color) {
+        return `<div class="cover" style="background:${esc(color)}" role="img" aria-label="${esc(title)}"></div>`;
+      }
     }
+    // The source filename embeds a timestamp; using it as a query keeps the
+    // week-long browser cache valid while still picking up replaced covers.
+    const relative = data && data.relativePath ? String(data.relativePath) : '';
+    const stamp = relative ? relative.replace(/\.[^.]+$/, '').split('-').pop() : '';
+    const version = stamp ? `?v=${encodeURIComponent(stamp)}` : '';
+    // A plain <img> lets the browser cache covers; the server serves them from
+    // its own copy of the iCloud file and sends a week-long `Cache-Control`.
+    return `<img class="cover" data-cover="${esc(collection.id)}" alt="${esc(title)}" loading="lazy" decoding="async"
+      src="/v1/library/covers/${encodeURIComponent(collection.id)}${version}">`;
   }
 
+  function replaceWithPlaceholder(image) {
+    if (!image.parentNode) return;
+    const placeholder = document.createElement('div');
+    placeholder.className = 'cover cover-placeholder';
+    placeholder.textContent = '🐻';
+    image.parentNode.replaceChild(placeholder, image);
+  }
+
+  /* Covers are same-origin GETs, so the browser cache does the work. */
   function hydrateCovers(root) {
-    $$('[data-cover]', root).forEach((node) => { loadCover(node); });
+    $$('img[data-cover]', root).forEach((image) => {
+      if (image.dataset.coverBound) return;
+      image.dataset.coverBound = '1';
+      image.addEventListener('error', () => replaceWithPlaceholder(image), { once: true });
+    });
   }
 
   /* ---------------- shared templates ---------------- */
