@@ -76,9 +76,14 @@ def refresh_one_collection(collection_id: str) -> dict[str, Any]:
 
 @router.get("/collections/{collection_id}/tracks")
 def read_collection_tracks(
-    collection_id: str, page: int = 0, pageSize: int = 200, includeArchived: bool = False
+    collection_id: str,
+    page: int = 0,
+    pageSize: int = 200,
+    includeArchived: bool = False,
+    archivedOnly: bool = False,
+    order: str = "desc",
 ) -> dict[str, Any]:
-    return store.tracks(collection_id, page, pageSize, includeArchived)
+    return store.tracks(collection_id, page, pageSize, includeArchived, archivedOnly, order)
 
 
 @router.get("/tracks/continue")

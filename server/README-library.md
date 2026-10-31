@@ -44,7 +44,7 @@ All under `/v1/library`:
 | `GET /status` | snapshot state, track/collection counts |
 | `GET /folders` | collection folders |
 | `GET /collections?folderId=&includeArchived=` | collections |
-| `GET /collections/{id}/tracks?page=&pageSize=&includeArchived=` | tracks of a collection |
+| `GET /collections/{id}/tracks?page=&pageSize=&archivedOnly=&order=` | tracks of a collection; `order=desc` (default, newest first) or `asc`, `archivedOnly=1` for archived tracks only |
 | `POST /collections/{id}/refresh` | append newly published `baiduNetdisk` / `rss` tracks to the shared library |
 | `GET /tracks/continue?limit=` | continue listening |
 | `GET /tracks/favorites?limit=` | favorites |

@@ -188,13 +188,14 @@
     const [pathPart, queryPart] = hash.split('?');
     const segments = pathPart.split('/').filter(Boolean);
     const query = queryPart ? new URLSearchParams(queryPart).get('q') || '' : '';
-    const base = { folderId: '', id: '', query };
+    const archived = queryPart ? new URLSearchParams(queryPart).get('archived') === '1' : false;
+    const base = { folderId: '', id: '', query, archived: false };
     if (!segments.length) return { name: 'library', ...base };
     if (segments[0] === 'library') {
       const folderId = segments[1] === 'folder' ? (segments[2] || '') : (segments[1] || '');
       return { name: 'library', folderId, id: '', query };
     }
-    if (segments[0] === 'collection') return { name: 'collection', folderId: '', id: segments[1] || '', query };
+    if (segments[0] === 'collection') return { name: 'collection', folderId: '', id: segments[1] || '', query, archived };
     if (segments[0] === 'continue') return { name: 'continue', ...base };
     if (segments[0] === 'favorites') return { name: 'favorites', ...base };
     if (segments[0] === 'archived') return { name: 'archived', ...base };
@@ -489,14 +490,22 @@
       all.forEach((item) => state.collectionCache.set(item.id, item));
       collection = state.collectionCache.get(route.id) || null;
     }
+    const archivedOnly = Boolean(route.archived);
+    // Reverse chronological (newest first) unless iOS stored an explicit order.
+    const order = collection && String(collection.preferredSortOrder || '').endsWith('Ascending') ? 'asc' : 'desc';
     const page = await apiGet(`/v1/library/collections/${encodeURIComponent(route.id)}/tracks`, {
-      page: 0, pageSize: PAGE_SIZE, includeArchived: 1
+      page: 0, pageSize: PAGE_SIZE, archivedOnly: archivedOnly ? 1 : 0, order
     });
     if (stale(token)) return;
     const tracks = (page.tracks || []).map(cacheTrack);
-    state.tracks = { id: route.id, page: 0, items: tracks, total: page.total || tracks.length, loading: false };
+    state.tracks = {
+      id: route.id, page: 0, items: tracks, total: page.total || tracks.length,
+      loading: false, archivedOnly, order
+    };
     const title = collection ? collection.title : '合集';
     const canRefresh = Boolean(collection && (collection.sourceType === 'baiduNetdisk' || collection.sourceType === 'rss'));
+    const baseHref = `#/collection/${encodeURIComponent(route.id)}`;
+    const emptyText = archivedOnly ? '没有已归档的曲目' : '这个合集没有曲目';
     root.innerHTML = `
       <button class="back" type="button" data-action="nav" data-href="#/library">‹ 返回书库</button>
       <div class="detail-head">
@@ -508,7 +517,13 @@
           ${collection && collection.description ? `<p class="detail-sub">${esc(collection.description)}</p>` : ''}
         </div>
       </div>
-      <div id="track-list" class="track-list">${tracks.length ? tracks.map((track) => trackRowHtml(track)).join('') : emptyHtml('这个合集没有曲目')}</div>
+      <div class="seg" role="tablist">
+        <button class="seg-item ${archivedOnly ? '' : 'active'}" type="button" role="tab" aria-selected="${archivedOnly ? 'false' : 'true'}"
+          data-action="nav" data-href="${baseHref}">未归档</button>
+        <button class="seg-item ${archivedOnly ? 'active' : ''}" type="button" role="tab" aria-selected="${archivedOnly ? 'true' : 'false'}"
+          data-action="nav" data-href="${baseHref}?archived=1">已归档</button>
+      </div>
+      <div id="track-list" class="track-list">${tracks.length ? tracks.map((track) => trackRowHtml(track)).join('') : emptyHtml(emptyText)}</div>
       <div id="track-more"></div>`;
     hydrateCovers(root);
     renderMoreTracks();
@@ -533,7 +548,7 @@
     const nextPage = state.tracks.page + 1;
     try {
       const page = await apiGet(`/v1/library/collections/${encodeURIComponent(state.tracks.id)}/tracks`, {
-        page: nextPage, pageSize: PAGE_SIZE, includeArchived: 1
+        page: nextPage, pageSize: PAGE_SIZE, archivedOnly: state.tracks.archivedOnly ? 1 : 0, order: state.tracks.order
       });
       const more = (page.tracks || []).map(cacheTrack);
       state.tracks.page = nextPage;

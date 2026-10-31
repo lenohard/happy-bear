@@ -373,6 +373,30 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
 
 /* ---------- Track rows ---------- */
 
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  margin-bottom: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.seg-item {
+  padding: 5px 14px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.seg-item:hover { color: var(--text); }
+.seg-item.active { background: var(--surface-3); color: var(--text); font-weight: 600; }
+
 .track-list { display: flex; flex-direction: column; gap: 6px; }
 
 .track-row {

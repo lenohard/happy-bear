@@ -100,6 +100,7 @@ def _collection(row: dict[str, Any]) -> dict[str, Any]:
         "progress": (listened / count) if count else 0,
         "lastPlayed": row.get("last_played"),
         "isArchived": int(row.get("is_archived") or 0) == 1,
+        "preferredSortOrder": row.get("preferred_sort_order"),
         "cover": _cover(row.get("cover_kind"), row.get("cover_data"), row.get("cover_dominant_color")),
     }
 
@@ -294,17 +295,28 @@ class LibraryStore:
         return [_collection(row) for row in rows]
 
     def tracks(
-        self, collection_id: str, page: int = 0, page_size: int = 200, include_archived: bool = False
+        self,
+        collection_id: str,
+        page: int = 0,
+        page_size: int = 200,
+        include_archived: bool = False,
+        archived_only: bool = False,
+        order: str = "desc",
     ) -> dict[str, Any]:
         page_size = max(1, min(page_size, 500))
         page = max(0, page)
-        archive = "" if include_archived else " AND COALESCE(t.is_archived,0)=0"
+        if archived_only:
+            archive = " AND COALESCE(t.is_archived,0)=1"
+        else:
+            archive = "" if include_archived else " AND COALESCE(t.is_archived,0)=0"
+        direction = "ASC" if order.lower() == "asc" else "DESC"
         base = f"FROM tracks t LEFT JOIN playback_states ps ON ps.track_id=t.id WHERE t.collection_id = ?{archive}"
         total_row = self._query_one(f"SELECT COUNT(*) AS n {base}", (collection_id,))
         total = int(total_row["n"]) if total_row else 0
         rows = self._query(
             f"SELECT {TRACK_COLUMNS} {base} "
-            "ORDER BY CASE WHEN t.track_number IS NULL THEN 1 ELSE 0 END, t.track_number, t.display_name COLLATE NOCASE "
+            "ORDER BY CASE WHEN t.track_number IS NULL THEN 1 ELSE 0 END, "
+            f"t.track_number {direction}, t.display_name COLLATE NOCASE "
             "LIMIT ? OFFSET ?",
             (collection_id, page_size, page * page_size),
         )
