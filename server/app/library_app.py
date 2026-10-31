@@ -19,16 +19,24 @@ from __future__ import annotations
 import hashlib
 import logging
 import mimetypes
+import os
 from pathlib import Path
+import shutil
+import tempfile
 from typing import Any, Iterator
+from urllib.parse import quote, urlsplit
+from urllib.request import Request as UrlRequest, urlopen
+import zipfile
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from starlette.background import BackgroundTask
 
 from .collection_refresh import CollectionNotFound, CollectionRefreshError, refresh as refresh_collection
 from .library import LibraryStore
-from .media_mirror import MediaMirror, media_type
+from .media_mirror import USER_AGENT, MediaMirror, media_type
 
 logger = logging.getLogger(__name__)
 
@@ -124,10 +132,17 @@ def read_playback(track_id: str) -> dict[str, str]:
     source = store.playback(track_id)
     if source is None:
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "No playable source"})
+    if mirror.local_path(track_id) is not None:
+        source["localUrl"] = f"/v1/library/tracks/{quote(track_id, safe='')}/audio"
     return source
 
 
-def _range_response(path: Path, request: Request) -> StreamingResponse:
+def _attachment(filename: str) -> str:
+    fallback = "".join(ch for ch in filename if ch.isascii() and ch not in '"\\') or "audio"
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
+
+
+def _range_response(path: Path, request: Request, filename: str | None = None) -> StreamingResponse:
     size = path.stat().st_size
     range_header = request.headers.get("range")
     start, end, status = 0, size - 1, 200
@@ -162,7 +177,11 @@ def _range_response(path: Path, request: Request) -> StreamingResponse:
                 remaining -= len(block)
                 yield block
 
-    headers = {"Accept-Ranges": "bytes", "Content-Length": str(length), "Content-Disposition": "inline"}
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Length": str(length),
+        "Content-Disposition": _attachment(filename) if filename else "inline",
+    }
     if status == 206:
         headers["Content-Range"] = f"bytes {start}-{end}/{size}"
     return StreamingResponse(chunks(), status_code=status, media_type=media_type(path), headers=headers)
@@ -192,12 +211,160 @@ def start_track_mirror(track_id: str) -> dict[str, Any]:
 
 
 
+@router.get("/mirror/statuses")
+def read_mirror_statuses(ids: str = "", collectionId: str | None = None, archivedOnly: bool = False) -> dict[str, Any]:
+    if collectionId:
+        track_ids = store.track_ids(collectionId, archivedOnly)
+        statuses = mirror.statuses(track_ids)
+        pending = {"status": "pending", "downloadedBytes": 0, "expectedBytes": 0, "error": None}
+        return {track_id: statuses.get(track_id) or dict(pending) for track_id in track_ids}
+    track_ids = [value.strip() for value in ids.split(",") if value.strip()]
+    return mirror.statuses(track_ids)
+
+
+@router.get("/collections/{collection_id}/download.zip")
+def download_collection_zip(collection_id: str, archivedOnly: bool = False) -> FileResponse:
+    tracks = store.track_headers(collection_id, archivedOnly)
+    if not tracks:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "合集内没有可下载的曲目"})
+    missing = [track["id"] for track in tracks if mirror.local_path(track["id"]) is None]
+    if missing:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "MEDIA_NOT_DOWNLOADED",
+                "message": f"还有 {len(missing)} 首曲目没有同步到服务器，请先同步合集",
+                "unsynced": len(missing),
+            },
+        )
+    detail = store.track_detail(tracks[0]["id"]) or {}
+    collection_title = (detail.get("collection") or {}).get("title") or "合集"
+    archive = _build_zip(tracks)
+    return FileResponse(
+        archive,
+        media_type="application/zip",
+        filename=f"{_safe_name(collection_title)}.zip",
+        background=BackgroundTask(_cleanup_archive, archive),
+    )
+
+
+def _safe_name(value: str, limit: int = 120) -> str:
+    cleaned = "".join("_" if ch in '/\\:*?"<>|' else ch for ch in value).strip().strip(".")
+    return cleaned[:limit] or "audio"
+
+
+def _build_zip(tracks: list[dict[str, Any]]) -> Path:
+    resolved: list[tuple[dict[str, Any], Path]] = []
+    for track in tracks:
+        path = mirror.local_path(track["id"])
+        if path is not None:
+            resolved.append((track, path))
+    handle, raw_path = tempfile.mkstemp(prefix="polarbear-", suffix=".zip")
+    os.close(handle)
+    archive = Path(raw_path)
+    needed = sum(path.stat().st_size for _, path in resolved)
+    free = shutil.disk_usage(archive.parent).free
+    if needed and free < needed + 512 * 1024 * 1024:
+        archive.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "MEDIA_DISK_SPACE",
+                "message": f"打包需要 {needed / 1073741824:.1f} GB，系统盘剩余 {free / 1073741824:.1f} GB",
+            },
+        )
+    used: set[str] = set()
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED, allowZip64=True) as bundle:
+        for track, path in resolved:
+            suffix = path.suffix or ""
+            stem = _safe_name(track["displayName"] or track["filename"] or track["id"])
+            if stem.lower().endswith(suffix.lower()) and suffix:
+                stem = stem[: -len(suffix)]
+            name = f"{track['trackNumber']:03d} {stem}{suffix}" if track["trackNumber"] else f"{stem}{suffix}"
+            candidate = name
+            index = 2
+            while candidate in used:
+                candidate = f"{name.rsplit('.', 1)[0]} ({index}).{name.rsplit('.', 1)[1]}" if "." in name else f"{name} ({index})"
+                index += 1
+            used.add(candidate)
+            bundle.write(path, arcname=candidate)
+    return archive
+
+
+def _cleanup_archive(archive: Path) -> None:
+    archive.unlink(missing_ok=True)
+
+
 @router.get("/mirror/tracks/{track_id}/status")
 def read_track_mirror_status(track_id: str) -> dict[str, Any]:
     status = mirror.track_status(track_id)
     if status is None:
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Track not found"})
     return status
+
+class SyncRequest(BaseModel):
+    trackIds: list[str] = []
+
+
+@router.post("/mirror/sync")
+def sync_selected_tracks(payload: SyncRequest) -> dict[str, Any]:
+    return mirror.sync_many(payload.trackIds)
+
+
+@router.post("/collections/{collection_id}/sync")
+def sync_collection_tracks(collection_id: str, archivedOnly: bool = False) -> dict[str, Any]:
+    ids = store.track_ids(collection_id, archivedOnly)
+    if not ids:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "合集内没有可同步的曲目"})
+    return mirror.sync_many(ids)
+
+
+@router.get("/collections/{collection_id}/track-ids")
+def read_collection_track_ids(collection_id: str, archivedOnly: bool = False) -> dict[str, Any]:
+    ids = store.track_ids(collection_id, archivedOnly)
+    return {"ids": ids, "total": len(ids)}
+
+
+@router.get("/tracks/{track_id}/download")
+def download_track(track_id: str, request: Request) -> StreamingResponse:
+    """Download a track to the browser: local copy when mirrored, else proxy the URL."""
+    source = store.track_source(track_id)
+    if source is None or source["kind"] is None:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "曲目没有可下载的音频"})
+    filename = source["filename"] or source["displayName"] or f"{track_id}.audio"
+    path = mirror.local_path(track_id)
+    if path is not None:
+        return _range_response(path, request, filename)
+    if source["kind"] == "external":
+        return _proxy_download(source["value"], filename)
+    error = mirror.track_error(track_id)
+    message = error or "曲目还没有同步到服务器，请先同步再下载"
+    raise HTTPException(status_code=409, detail={"code": "MEDIA_NOT_DOWNLOADED", "message": message})
+
+
+def _proxy_download(url: str, filename: str) -> StreamingResponse:
+    if urlsplit(url).scheme not in {"http", "https"}:
+        raise HTTPException(status_code=409, detail={"code": "MEDIA_UNREACHABLE", "message": "曲目的网络地址无效"})
+    try:
+        response = urlopen(UrlRequest(url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}), timeout=60)
+    except Exception as exc:  # noqa: BLE001 - surfaced to the client
+        raise HTTPException(status_code=502, detail={"code": "MEDIA_UNREACHABLE", "message": f"下载失败：{exc}"})
+    headers = {"Content-Disposition": _attachment(filename)}
+    length = response.headers.get("Content-Length")
+    if length:
+        headers["Content-Length"] = length
+
+    def chunks() -> Iterator[bytes]:
+        with response:
+            while True:
+                block = response.read(256 * 1024)
+                if not block:
+                    break
+                yield block
+
+    content_type = response.headers.get("Content-Type") or "application/octet-stream"
+    return StreamingResponse(chunks(), media_type=content_type, headers=headers)
+
 
 @router.get("/mirror/files")
 def read_mirror_files() -> list[dict[str, Any]]:

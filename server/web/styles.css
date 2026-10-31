@@ -400,8 +400,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
 .track-list { display: flex; flex-direction: column; gap: 6px; }
 
 .track-row {
-  display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) auto;
+  display: flex;
   align-items: center;
   gap: 12px;
   padding: 10px 12px;
@@ -410,6 +409,56 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
   border-radius: var(--radius);
   min-width: 0;
 }
+
+.track-row .pick { display: none; align-items: center; }
+.track-list.selecting .track-row .pick { display: inline-flex; }
+.track-row .pick input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.row-btn {
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.row-btn:hover:not(:disabled) { background: var(--surface-3); }
+.row-btn:disabled { color: var(--muted); cursor: default; opacity: .7; }
+
+.local-badge { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.local-badge:empty { display: none; }
+.local-badge.done { color: #7fd6a2; }
+.local-badge.busy { color: var(--accent); }
+.local-badge.failed { color: #ff9c8a; }
+
+.selection-bar {
+  position: sticky;
+  bottom: 12px;
+  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
+  z-index: 5;
+}
+
+.selection-bar[hidden] { display: none; }
+.selection-count { color: var(--muted); font-size: 14px; white-space: nowrap; }
+.selection-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 
 .track-row.archived { opacity: .62; }
 .track-row.archived:hover { opacity: 1; }
@@ -430,7 +479,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
 .play-btn:hover { background: var(--accent); color: var(--accent-ink); }
 .play-btn.text { color: #9fd0ff; }
 
-.track-info { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.track-info { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .track-info strong { font-size: 16px; font-weight: 500; line-height: 1.35; }
 .track-info small { color: var(--muted); font-size: 14px; }
 .track-info .progress { margin-top: 2px; }
@@ -781,8 +830,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
   .detail-head .cover { width: 96px; }
   .detail-head h1 { font-size: 21px; }
 
-  .track-row { grid-template-columns: var(--tap) minmax(0, 1fr); row-gap: 8px; }
-  .track-side { grid-column: 2; justify-content: flex-start; flex-wrap: wrap; }
+  .track-row { flex-wrap: wrap; row-gap: 8px; }
+  .track-side { flex: 1 1 100%; justify-content: flex-start; flex-wrap: wrap; }
 
   .player {
     position: fixed;

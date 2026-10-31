@@ -16,6 +16,7 @@ FOLDER = {"id", "name", "cover"}
 COLLECTION = {
     "id", "title", "author", "description", "folderId", "sourceType",
     "trackCount", "listenedCount", "progress", "lastPlayed", "isArchived", "cover",
+    "preferredSortOrder",
 }
 PLAYBACK = {"position", "duration", "updatedAt"}
 TRACK = {

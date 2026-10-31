@@ -532,6 +532,58 @@ class LibraryStore:
         if row["location_type"] == "external" and payload and isinstance(payload.get("url"), str):
             return {"kind": "external", "value": payload["url"]}
         return None
+    def track_source(self, track_id: str) -> dict[str, Any] | None:
+        """Minimal track row used by the media mirror (no playback joins)."""
+        row = self._query_one(
+            "SELECT id, collection_id, filename, display_name, file_size, location_type, location_payload "
+            "FROM tracks WHERE id=?",
+            (track_id,),
+        )
+        if not row:
+            return None
+        payload = _json_object(row.get("location_payload")) or {}
+        location_type = str(row.get("location_type") or "")
+        if location_type == "baidu" and isinstance(payload.get("path"), str):
+            kind, value = "baidu", payload["path"]
+        elif location_type == "external" and isinstance(payload.get("url"), str):
+            kind, value = "external", payload["url"]
+        else:
+            kind, value = None, None
+        return {
+            "id": str(row["id"]),
+            "collectionId": str(row.get("collection_id") or ""),
+            "filename": str(row.get("filename") or ""),
+            "displayName": str(row.get("display_name") or row.get("filename") or ""),
+            "fileSize": None if row.get("file_size") is None else int(row["file_size"]),
+            "kind": kind,
+            "value": value,
+        }
+
+    def track_headers(self, collection_id: str, archived_only: bool = False) -> list[dict[str, Any]]:
+        """Playable tracks of a collection, newest first (no page limit)."""
+        if archived_only:
+            archive = " AND COALESCE(is_archived,0)=1"
+        else:
+            archive = " AND COALESCE(is_archived,0)=0"
+        rows = self._query(
+            "SELECT id, filename, display_name, track_number, location_type FROM tracks "
+            "WHERE collection_id=? AND location_type IN ('baidu','external')"
+            f"{archive} ORDER BY track_number DESC, display_name COLLATE NOCASE",
+            (collection_id,),
+        )
+        return [
+            {
+                "id": str(row["id"]),
+                "filename": str(row.get("filename") or ""),
+                "displayName": str(row.get("display_name") or row.get("filename") or ""),
+                "trackNumber": int(row.get("track_number") or 0),
+            }
+            for row in rows
+        ]
+
+    def track_ids(self, collection_id: str, archived_only: bool = False) -> list[str]:
+        return [track["id"] for track in self.track_headers(collection_id, archived_only)]
+
     def baidu_tracks(self) -> list[dict[str, Any]]:
         rows = self._query(
             "SELECT t.id, t.collection_id, t.filename, t.display_name, t.file_size, t.checksum, "

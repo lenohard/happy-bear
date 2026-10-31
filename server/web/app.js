@@ -67,7 +67,10 @@
     route: { name: 'library', folderId: '', id: '', query: '' },
     renderToken: 0,
     retry: null,
-    tracks: { id: '', page: 0, items: [], total: 0, loading: false },
+    tracks: { id: '', page: 0, items: [], total: 0, loading: false, archivedOnly: false, order: 'desc' },
+    selection: { active: false, ids: new Set() },
+    local: new Map(),
+    pollTimer: null,
     player: { track: null, subtitle: '', source: '', playing: false, pendingResume: null, scrubbing: false },
     coverUrls: new Map(),
     lastSearch: null
@@ -121,8 +124,13 @@
       throw new ApiError('无法连接到服务器，请检查网络或服务是否在运行。', 0, 'NETWORK');
     });
   }
-  function apiPost(path) {
-    return fetch(path, { method: 'POST', headers: { Accept: 'application/json' }, cache: 'no-store' }).then(async (res) => {
+  function apiPost(path, body) {
+    const init = { method: 'POST', headers: { Accept: 'application/json' }, cache: 'no-store' };
+    if (body !== undefined) {
+      init.headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(body);
+    }
+    return fetch(path, init).then(async (res) => {
       if (!res.ok) {
         let message = `请求失败（HTTP ${res.status}）`;
         try { const body = await res.json(); const payload = body && (body.error || body.detail || body); message = String((payload && payload.message) || message); } catch (err) { /* non-JSON error body */ }
@@ -420,7 +428,10 @@
     const isText = track.locationType === 'text' || track.locationType === 'cachedText';
     const label = track.displayName || track.filename || '未命名曲目';
     const sub = subtitle || track.chapter || track.filename || '';
+    const picked = state.selection.ids.has(track.id);
     return `<div class="track-row ${track.isArchived ? 'archived' : ''}" data-track-id="${esc(track.id)}">
+      <label class="pick"><input type="checkbox" data-action="pick" data-id="${esc(track.id)}"
+        aria-label="选择 ${esc(label)}" ${picked ? 'checked' : ''}></label>
       <button class="play-btn ${isText ? 'text' : ''}" type="button" data-action="play" data-id="${esc(track.id)}"
         aria-label="${isText ? '阅读' : '播放'} ${esc(label)}" title="${isText ? '阅读文本' : '播放'}">${isText ? '▤' : '▶'}</button>
       <div class="track-info">
@@ -429,9 +440,12 @@
         ${pct > 0 ? `<div class="progress"><i style="width:${pct.toFixed(1)}%"></i></div>` : ''}
       </div>
       <div class="track-side">
+        <span class="local-badge" data-role="local"></span>
         ${track.isFavorite ? '<span class="star-btn on" title="已收藏" aria-label="已收藏">★</span>' : '<span class="star-btn" title="未收藏" aria-label="未收藏">☆</span>'}
         ${track.isArchived ? '<span class="badge archived">已归档</span>' : ''}
         <span class="track-duration">${fmtDuration(track.duration)}</span>
+        ${isText ? '' : `<button class="row-btn" type="button" data-action="sync-track" data-id="${esc(track.id)}" title="下载到服务器本地">同步</button>
+        <button class="row-btn" type="button" data-action="download-track" data-id="${esc(track.id)}" title="下载到这台设备">下载</button>`}
         <button class="icon-btn info-btn" type="button" data-action="track" data-id="${esc(track.id)}" aria-label="查看曲目详情" title="曲目详情">ⓘ</button>
       </div>
     </div>`;
@@ -513,7 +527,12 @@
         <div class="detail-head-text">
           <h1>${esc(title)}</h1>
           <p class="detail-sub">${esc(collection ? (collection.author || '未知作者') : '')}${collection ? ` · ${collection.trackCount} 曲目` : ''}</p>
-          ${canRefresh ? `<div class="player-controls"><button class="btn btn-sm" type="button" data-action="collection-refresh" data-id="${esc(route.id)}">刷新合集</button></div>` : ''}
+          <div class="player-controls">
+            <button class="btn btn-sm" type="button" data-action="collection-sync" data-id="${esc(route.id)}">同步合集</button>
+            <button class="btn btn-sm" type="button" data-action="collection-zip" data-id="${esc(route.id)}">打包下载</button>
+            <button class="btn btn-sm" type="button" data-action="selection-toggle">选择</button>
+            ${canRefresh ? `<button class="btn btn-sm" type="button" data-action="collection-refresh" data-id="${esc(route.id)}">刷新合集</button>` : ''}
+          </div>
           ${collection && collection.description ? `<p class="detail-sub">${esc(collection.description)}</p>` : ''}
         </div>
       </div>
@@ -524,9 +543,19 @@
           data-action="nav" data-href="${baseHref}?archived=1">已归档</button>
       </div>
       <div id="track-list" class="track-list">${tracks.length ? tracks.map((track) => trackRowHtml(track)).join('') : emptyHtml(emptyText)}</div>
-      <div id="track-more"></div>`;
+      <div id="track-more"></div>
+      <div id="selection-bar" class="selection-bar" hidden>
+        <span class="selection-count">已选 0 首</span>
+        <div class="selection-actions">
+          <button class="btn btn-sm" type="button" data-action="selection-all">全选</button>
+          <button class="btn btn-sm" type="button" data-action="selection-sync">同步</button>
+          <button class="btn btn-sm" type="button" data-action="selection-download">下载</button>
+          <button class="btn btn-sm btn-ghost" type="button" data-action="selection-close">完成</button>
+        </div>
+      </div>`;
     hydrateCovers(root);
     renderMoreTracks();
+    refreshTrackStatuses(tracks.map((track) => track.id));
   };
 
   function cacheTrack(track) {
@@ -556,6 +585,7 @@
       const list = $('#track-list');
       if (list) list.insertAdjacentHTML('beforeend', more.map((track) => trackRowHtml(track)).join(''));
       renderMoreTracks();
+      refreshTrackStatuses(more.map((track) => track.id));
     } catch (err) {
       showNotice('加载更多失败：' + err.message);
     } finally {
@@ -703,6 +733,9 @@
             <button class="btn btn-primary" type="button" data-action="play" data-id="${esc(track.id)}">
               ${track.locationType === 'text' || track.locationType === 'cachedText' ? '▤ 阅读文本' : '▶ 播放'}
             </button>
+            ${track.locationType === 'text' || track.locationType === 'cachedText' ? '' : `
+            <button class="btn btn-sm" type="button" data-action="sync-track" data-id="${esc(track.id)}">同步到服务器</button>
+            <button class="btn btn-sm" type="button" data-action="download-track" data-id="${esc(track.id)}">下载本地</button>`}
           </div>
         </div>
       </div>
@@ -831,6 +864,232 @@
     throw new ApiError('下载等待超时，请稍后重试。', 408, 'MEDIA_DOWNLOAD_TIMEOUT');
   }
 
+  /* ---------------- media sync / download ---------------- */
+
+  function statusBadgeHtml(status) {
+    if (!status) return '';
+    if (status.status === 'failed') return `同步失败`;
+    return '';
+  }
+
+  function syncLabel(status) {
+    if (!status) return '同步';
+    if (status.status === 'complete') return '已同步';
+    if (status.status === 'downloading') {
+      const pct = status.expectedBytes ? Math.min(100, Math.round((status.downloadedBytes || 0) / status.expectedBytes * 100)) : 0;
+      return pct ? `${pct}%` : '同步中';
+    }
+    if (status.status === 'failed') return '重试';
+    return '同步';
+  }
+
+  function applyStatus(trackId, status) {
+    state.local.set(trackId, status);
+    const row = document.querySelector(`.track-row[data-track-id="${CSS.escape(trackId)}"]`);
+    if (!row) return;
+    const host = row.querySelector('[data-role="local"]');
+    if (host) {
+      host.textContent = statusBadgeHtml(status);
+      if (status.status === 'failed') host.title = status.error || '同步失败';
+      else host.removeAttribute('title');
+    }
+    const button = row.querySelector('[data-action="sync-track"]');
+    if (button) {
+      button.textContent = syncLabel(status);
+      button.disabled = status.status === 'complete' || status.status === 'downloading';
+      if (status.status === 'failed') button.title = status.error || '同步失败';
+      else button.title = '下载到服务器本地';
+    }
+  }
+
+  async function fetchStatuses(query) {
+    try {
+      const statuses = await apiGet('/v1/library/mirror/statuses', query);
+      Object.keys(statuses).forEach((trackId) => applyStatus(trackId, statuses[trackId]));
+      return statuses;
+    } catch (err) {
+      return {};
+    }
+  }
+
+  function refreshTrackStatuses(ids) {
+    const unique = Array.from(new Set(ids)).filter(Boolean);
+    if (!unique.length) return Promise.resolve({});
+    return fetchStatuses({ ids: unique.join(',') });
+  }
+
+  function startDownload(url) {
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.rel = 'noopener';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  }
+
+  async function pollSync(query, settleRounds = 40) {
+    const token = state.renderToken;
+    clearTimeout(state.pollTimer);
+    for (let round = 0; round < settleRounds; round += 1) {
+      await sleep(2500);
+      if (token !== state.renderToken) return;
+      const statuses = await fetchStatuses(query);
+      const values = Object.values(statuses);
+      const failed = values.filter((entry) => entry.status === 'failed').length;
+      const busy = values.filter((entry) => entry.status === 'downloading' || entry.status === 'pending').length;
+      if (!busy) {
+        loadMirrorStatus();
+        showNotice(failed ? `同步结束，${failed} 首失败` : '同步完成', failed ? 'warn' : undefined);
+        return;
+      }
+      showNotice(`同步中，还剩 ${busy} 首${failed ? `（${failed} 首失败）` : ''}…`, 'warn');
+    }
+    loadMirrorStatus();
+    showNotice('同步仍在后台继续，稍后刷新即可看到结果。', 'warn');
+  }
+
+  async function syncTracks(ids) {
+    const unique = Array.from(new Set(ids)).filter(Boolean);
+    if (!unique.length) return;
+    showNotice(`正在提交 ${unique.length} 首曲目…`, 'warn');
+    try {
+      const result = await apiPost('/v1/library/mirror/sync', { trackIds: unique });
+      const parts = [];
+      if (result.started) parts.push(`${result.started} 首开始同步`);
+      if (result.complete) parts.push(`${result.complete} 首已在本机`);
+      if (result.skipped) parts.push(`${result.skipped} 首跳过`);
+      const failures = result.failed || [];
+      if (failures.length) parts.push(`${failures.length} 首失败：${failures[0].error}`);
+      showNotice(parts.join('，') || '没有可同步的曲目', failures.length ? 'warn' : undefined);
+      await refreshTrackStatuses(unique);
+      if (result.started) pollSync({ ids: unique.join(',') });
+    } catch (err) {
+      showNotice('同步失败：' + err.message, 'warn');
+      refreshTrackStatuses(unique);
+    }
+  }
+
+  async function syncCollection(collectionId) {
+    const archivedOnly = state.tracks.archivedOnly ? 1 : 0;
+    showNotice('正在提交换集同步…', 'warn');
+    try {
+      const result = await apiPost(buildUrl(`/v1/library/collections/${encodeURIComponent(collectionId)}/sync`, { archivedOnly }));
+      const failures = result.failed || [];
+      const parts = [];
+      if (result.started) parts.push(`${result.started} 首开始同步`);
+      if (result.complete) parts.push(`${result.complete} 首已在本机`);
+      if (failures.length) parts.push(`${failures.length} 首失败：${failures[0].error}`);
+      showNotice(parts.join('，') || '没有需要同步的曲目', failures.length ? 'warn' : undefined);
+      fetchStatuses({ collectionId, archivedOnly });
+      if (result.started) pollSync({ collectionId, archivedOnly });
+    } catch (err) {
+      showNotice('同步失败：' + err.message, 'warn');
+    }
+  }
+
+  async function downloadTrack(trackId) {
+    const source = await apiGet(`/v1/library/tracks/${encodeURIComponent(trackId)}/playback`);
+    if (!source || !source.kind) throw new ApiError('这个曲目没有可下载的音频。', 404, 'NOT_FOUND');
+    if (source.kind === 'baidu') {
+      await ensureLocalAudio(trackId);
+      refreshTrackStatuses([trackId]);
+    }
+    startDownload(`/v1/library/tracks/${encodeURIComponent(trackId)}/download`);
+  }
+
+  async function downloadTracks(ids) {
+    const unique = Array.from(new Set(ids)).filter(Boolean);
+    for (let index = 0; index < unique.length; index += 1) {
+      const track = state.trackCache.get(unique[index]);
+      const label = track ? (track.displayName || track.filename || '') : '';
+      try {
+        showNotice(`正在下载 ${index + 1}/${unique.length}${label ? `：${label}` : ''}`, 'warn');
+        await downloadTrack(unique[index]);
+      } catch (err) {
+        showNotice(`第 ${index + 1} 首下载失败：${err.message}`, 'warn');
+        return;
+      }
+      await sleep(1200);
+    }
+    loadMirrorStatus();
+    showNotice(`已开始下载 ${unique.length} 首。`);
+  }
+
+  async function exportCollection(collectionId) {
+    const archivedOnly = state.tracks.archivedOnly ? 1 : 0;
+    showNotice('正在检查本地文件…', 'warn');
+    const statuses = await fetchStatuses({ collectionId, archivedOnly });
+    const ids = Object.keys(statuses);
+    if (!ids.length) {
+      showNotice('合集内没有可下载的曲目。');
+      return;
+    }
+    const missing = ids.filter((trackId) => statuses[trackId].status !== 'complete').length;
+    if (missing) {
+      showNotice(`还有 ${missing} 首没有同步到服务器，请先点「同步合集」。`, 'warn');
+      return;
+    }
+    clearNotice();
+    startDownload(buildUrl(`/v1/library/collections/${encodeURIComponent(collectionId)}/download.zip`, { archivedOnly }));
+  }
+
+  /* ---------------- selection ---------------- */
+
+  function selectionBar() {
+    return $('#selection-bar');
+  }
+
+  function renderSelectionBar() {
+    const bar = selectionBar();
+    const list = $('#track-list');
+    if (!bar) return;
+    const count = state.selection.ids.size;
+    bar.hidden = !state.selection.active;
+    if (list) list.classList.toggle('selecting', state.selection.active);
+    const label = bar.querySelector('.selection-count');
+    if (label) label.textContent = `已选 ${count} 首`;
+    const actions = bar.querySelectorAll('[data-action^="selection-"]');
+    actions.forEach((button) => {
+      const needsPick = button.dataset.action !== 'selection-close' && button.dataset.action !== 'selection-all';
+      button.disabled = needsPick && count === 0;
+    });
+  }
+
+  function setSelectionMode(active) {
+    state.selection.active = active;
+    if (!active) {
+      state.selection.ids.clear();
+      $$('.track-row .pick input').forEach((input) => { input.checked = false; });
+    }
+    renderSelectionBar();
+  }
+
+  function setPicked(trackId, picked) {
+    if (picked) state.selection.ids.add(trackId);
+    else state.selection.ids.delete(trackId);
+    renderSelectionBar();
+  }
+
+  async function selectAllTracks() {
+    const collectionId = state.tracks.id;
+    if (!collectionId) return;
+    try {
+      const result = await apiGet(`/v1/library/collections/${encodeURIComponent(collectionId)}/track-ids`, {
+        archivedOnly: state.tracks.archivedOnly ? 1 : 0
+      });
+      const ids = result.ids || [];
+      state.selection.ids = new Set(ids);
+      $$('.track-row').forEach((row) => {
+        const input = row.querySelector('.pick input');
+        if (input) input.checked = state.selection.ids.has(row.dataset.trackId);
+      });
+      renderSelectionBar();
+      showNotice(`已选择 ${ids.length} 首`, 'warn');
+    } catch (err) {
+      showNotice('全选失败：' + err.message, 'warn');
+    }
+  }
+
   /* ---------------- playback ---------------- */
 
   async function playTrack(trackId) {
@@ -874,7 +1133,7 @@
       showNotice('这个曲目没有可用的播放地址。');
       return;
     }
-    startAudio(track, source.value);
+    startAudio(track, source.localUrl || source.value);
   }
 
   function startAudio(track, url) {
@@ -1098,6 +1357,44 @@
           showNotice('删除失败：' + err.message, 'warn');
         });
         break;
+      case 'pick': {
+        const input = target.tagName === 'INPUT' ? target : target.querySelector('input');
+        if (input) setPicked(id, input.checked);
+        break;
+      }
+      case 'sync-track':
+        target.disabled = true;
+        syncTracks([id]);
+        break;
+      case 'download-track':
+        target.disabled = true;
+        downloadTrack(id)
+          .catch((err) => showNotice('下载失败：' + err.message, 'warn'))
+          .finally(() => { target.disabled = false; });
+        break;
+      case 'collection-sync':
+        target.disabled = true;
+        syncCollection(id).finally(() => { target.disabled = false; });
+        break;
+      case 'collection-zip':
+        target.disabled = true;
+        exportCollection(id).finally(() => { target.disabled = false; });
+        break;
+      case 'selection-toggle':
+        setSelectionMode(true);
+        break;
+      case 'selection-close':
+        setSelectionMode(false);
+        break;
+      case 'selection-all':
+        selectAllTracks();
+        break;
+      case 'selection-sync':
+        syncTracks(Array.from(state.selection.ids));
+        break;
+      case 'selection-download':
+        downloadTracks(Array.from(state.selection.ids));
+        break;
       case 'more-tracks':
         loadMoreTracks();
         break;
@@ -1174,6 +1471,8 @@
 
   async function renderRoute() {
     const token = ++state.renderToken;
+    clearTimeout(state.pollTimer);
+    state.selection = { active: false, ids: new Set() };
     const route = parseRoute();
     state.route = route;
     updateNavActive();

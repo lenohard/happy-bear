@@ -52,10 +52,16 @@ All under `/v1/library`:
 | `GET /tracks/{id}` | track detail (metadata, summary, transcript info) |
 | `GET /tracks/{id}/transcript?fullText=1` | transcript segments |
 | `GET /tracks/{id}/text` | text track content |
-| `GET /tracks/{id}/playback` | playable source (`baidu` path or `external` URL) |
+| `GET /tracks/{id}/playback` | playable source (`baidu` path or `external` URL); `localUrl` when a server copy exists |
+| `GET /tracks/{id}/download` | audio download for the browser (`attachment`); local copy, or the podcast URL proxied when unsynced |
 | `GET /mirror/status` | local mirror counts, bytes, disk space, and readiness |
 | `POST /mirror/start` | enqueue all not-yet-downloaded Baidu tracks |
-| `POST /mirror/tracks/{id}/start` | enqueue one Baidu track |
+| `POST /mirror/tracks/{id}/start` | enqueue one track (`baidu` or `external`) |
+| `POST /mirror/sync` | enqueue `{"trackIds":[…]}`; returns started/complete/skipped/failed counts |
+| `POST /collections/{id}/sync?archivedOnly=` | enqueue every playable track of a collection |
+| `GET /collections/{id}/track-ids?archivedOnly=` | all playable track ids (for select-all) |
+| `GET /collections/{id}/download.zip?archivedOnly=` | single zip of the collection; `409` while tracks are unsynced |
+| `GET /mirror/statuses?ids=` or `?collectionId=&archivedOnly=` | batched download state for row badges |
 | `GET /mirror/tracks/{id}/status` | one track's download progress |
 | `GET /tracks/{id}/audio` | local audio with HTTP Range support |
 | `GET /covers/{collectionId}` | cover image bytes |
@@ -67,6 +73,10 @@ Errors are JSON: `{"error":{"code":"…","message":"…"}}`.
 
 `server/web` is a dependency-free, responsive client (phone + desktop). It talks
 to the API on the same origin — no token, no login screen.
+
+Collection pages expose per-track `同步` (fetch the audio into the server media
+root) and `下载` (save it to the current device), plus `选择` for multi-select
+batches, `同步合集` for a whole collection, and `打包下载` for a single zip.
 
 ## Smoke test
 
@@ -98,8 +108,11 @@ tailscale serve --bg --https=8444 http://127.0.0.1:8082
 
 ## Limits
 
-- Read-only: the server never writes to the iOS database. Playback progress and
-  AI summaries are still written by the desktop app to the local iCloud library.
+- Library reads come from a read-only snapshot. The only writes to the iOS
+  database are `POST /collections/{id}/refresh` (new episodes only); playback
+  progress and AI summaries are still written by the desktop app.
+- Baidu and external (RSS) audio both mirror into `POLARBEAR_MEDIA_ROOT`;
+  external files are fetched with `curl` when a CDN rejects Python's TLS.
 - Baidu files download asynchronously to `POLARBEAR_MEDIA_ROOT`; the web client
   plays them only after the local copy is complete. Bulk start is blocked when
   the target volume lacks enough free space.
