@@ -134,7 +134,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: calc(10px + var(--safe-top)) calc(16px + var(--safe-right)) 10px calc(16px + var(--safe-left));
+  padding: calc(4px + var(--safe-top)) calc(16px + var(--safe-right)) 6px calc(16px + var(--safe-left));
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   position: sticky;
