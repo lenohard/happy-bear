@@ -1,9 +1,13 @@
-"""PolarBear library API — read-only HTTP access to the iOS library.
+"""PolarBear library API for the iOS library and web client.
 
 Runs standalone (no PostgreSQL required) so a Mac mini can serve the library
 and the web client:
 
     uvicorn app.library_app:app --host 127.0.0.1 --port 8082
+
+Reads come from a read-only snapshot. The only write path is collection refresh
+(`POST /v1/library/collections/{id}/refresh`), which appends newly published
+tracks to the shared iCloud library.
 
 There is no token check: the service is meant to stay on the tailnet
 (`tailscale serve`, tailnet-only). Bind it to 127.0.0.1 and expose it
@@ -22,6 +26,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from .collection_refresh import CollectionNotFound, CollectionRefreshError, refresh as refresh_collection
 from .library import LibraryStore
 from .media_mirror import MediaMirror, media_type
 
@@ -55,6 +60,18 @@ def read_folders() -> list[dict[str, Any]]:
 @router.get("/collections")
 def read_collections(folder_id: str | None = None, includeArchived: bool = False) -> list[dict[str, Any]]:
     return store.collections(folder_id, includeArchived)
+
+
+@router.post("/collections/{collection_id}/refresh")
+def refresh_one_collection(collection_id: str) -> dict[str, Any]:
+    try:
+        result = refresh_collection(store, mirror.client, collection_id)
+    except CollectionNotFound as exc:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)})
+    except CollectionRefreshError as exc:
+        raise HTTPException(status_code=409, detail={"code": "COLLECTION_REFRESH_FAILED", "message": str(exc)})
+    store.refresh(force=True)
+    return result
 
 
 @router.get("/collections/{collection_id}/tracks")

@@ -14,9 +14,10 @@ POLARBEAR_LIBRARY_DB="$HOME/Library/Mobile Documents/iCloud~com~senaca~audiobook
 - **No token.** The API is unauthenticated, so it must stay reachable only from
   your own devices: bind it to `127.0.0.1` and expose it through
   `tailscale serve` (tailnet-only). Never bind it to `0.0.0.0`.
-- `POLARBEAR_LIBRARY_DB` (default): path to the iOS database. The server never
-  writes to it — it copies the database (plus `-wal`/`-shm`) into a snapshot and
-  opens that snapshot read-only.
+- `POLARBEAR_LIBRARY_DB` (default): path to the iOS database. Queries read a copy
+  (database plus `-wal`/`-shm`) opened read-only; only `POST
+  /v1/library/collections/{id}/refresh` writes, appending new tracks so iOS and the
+  web client keep one library.
 - `POLARBEAR_LIBRARY_SNAPSHOT_DIR` (default `server/data/library`): snapshot location.
 - `POLARBEAR_MEDIA_ROOT` (recommended `/Volumes/PolarBearMedia`): local audio
   mirror root. The server owns `audio/` below this path.
@@ -44,6 +45,7 @@ All under `/v1/library`:
 | `GET /folders` | collection folders |
 | `GET /collections?folderId=&includeArchived=` | collections |
 | `GET /collections/{id}/tracks?page=&pageSize=&includeArchived=` | tracks of a collection |
+| `POST /collections/{id}/refresh` | append newly published `baiduNetdisk` / `rss` tracks to the shared library |
 | `GET /tracks/continue?limit=` | continue listening |
 | `GET /tracks/favorites?limit=` | favorites |
 | `GET /search?q=&limit=` | collections + tracks |

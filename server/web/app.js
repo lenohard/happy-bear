@@ -496,6 +496,7 @@
     const tracks = (page.tracks || []).map(cacheTrack);
     state.tracks = { id: route.id, page: 0, items: tracks, total: page.total || tracks.length, loading: false };
     const title = collection ? collection.title : '合集';
+    const canRefresh = Boolean(collection && (collection.sourceType === 'baiduNetdisk' || collection.sourceType === 'rss'));
     root.innerHTML = `
       <button class="back" type="button" data-action="nav" data-href="#/library">‹ 返回书库</button>
       <div class="detail-head">
@@ -503,6 +504,7 @@
         <div class="detail-head-text">
           <h1>${esc(title)}</h1>
           <p class="detail-sub">${esc(collection ? (collection.author || '未知作者') : '')}${collection ? ` · ${collection.trackCount} 曲目` : ''}</p>
+          ${canRefresh ? `<div class="player-controls"><button class="btn btn-sm" type="button" data-action="collection-refresh" data-id="${esc(route.id)}">刷新合集</button></div>` : ''}
           ${collection && collection.description ? `<p class="detail-sub">${esc(collection.description)}</p>` : ''}
         </div>
       </div>
@@ -1091,6 +1093,22 @@
         target.disabled = true;
         target.textContent = '下载已开始';
         apiPost('/v1/library/mirror/start').then((status) => { state.mirror = status; renderStatus(); }).catch((err) => showNotice('启动下载失败：' + err.message, 'warn'));
+        break;
+      case 'collection-refresh':
+        target.disabled = true;
+        target.textContent = '刷新中…';
+        apiPost(`/v1/library/collections/${encodeURIComponent(id)}/refresh`)
+          .then((result) => {
+            loadStatus();
+            return renderRoute().then(() => {
+              showNotice(result.added ? `新增 ${result.added} 个曲目（共 ${result.total} 个）` : `已是最新，共 ${result.total} 个曲目`);
+            });
+          })
+          .catch((err) => {
+            target.disabled = false;
+            target.textContent = '刷新合集';
+            showNotice('刷新失败：' + err.message, 'warn');
+          });
         break;
       case 'toggle':
         togglePlayback();

@@ -1,7 +1,8 @@
 """Optional local mirror for Baidu audio files.
 
-The iCloud library remains read-only. This module owns only its manifest and
-media files, so enabling it cannot change iOS data.
+The library database is owned by the iOS app and this server's collection
+refresh; the mirror only owns its manifest and media files, so downloading or
+deleting audio never changes library rows.
 """
 from __future__ import annotations
 

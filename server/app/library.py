@@ -1,9 +1,11 @@
-"""Read-only library access for the PolarBear server.
+"""Library access for the PolarBear server.
 
 Ports the desktop query layer (desktop/src/main/library.ts) to Python and
-serves a consistent snapshot of the iOS `library.sqlite` file. The source
-database is never written to: it is copied (db + wal + shm) into a snapshot
-directory and opened read-only.
+serves a consistent snapshot of the iOS `library.sqlite` file. Reads never
+touch the source database: it is copied (db + wal + shm) into a snapshot
+directory and opened read-only. The one writer is collection refresh
+(`app.collection_refresh`), which appends new tracks to the source database so
+the web client and iOS keep sharing a single library.
 """
 
 from __future__ import annotations
