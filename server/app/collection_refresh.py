@@ -11,9 +11,11 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from http.client import IncompleteRead
 import json
 import logging
 import sqlite3
+import subprocess
 from typing import Any
 import uuid
 import xml.etree.ElementTree as ET
@@ -323,19 +325,105 @@ def parse_feed(data: bytes) -> list[dict[str, Any]]:
     return items
 
 
+def _download(url: str, attempts: int = 4) -> bytes:
+    """Fetch a feed, resuming truncated responses.
+
+    Large podcast feeds routinely die mid-body (`IncompleteRead`, or a TLS EOF
+    from the CDN). A range resume keeps the bytes already received, but only
+    when the server echoes the requested offset back in `Content-Range` —
+    otherwise the response restarts from zero.
+    """
+    data = bytearray()
+    last: Exception | None = None
+    headers = {
+        "User-Agent": "PolarBear/1.0",
+        "Accept": "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8",
+        "Accept-Encoding": "identity",
+        "Connection": "close",
+    }
+    for _ in range(attempts):
+        request_headers = dict(headers)
+        if data:
+            request_headers["Range"] = f"bytes={len(data)}-"
+        try:
+            with urlopen(Request(url, headers=request_headers), timeout=60) as response:
+                total: int | None = None
+                content_range = response.headers.get("Content-Range") or ""
+                if data:
+                    if response.status != 206 or not content_range.startswith(f"bytes {len(data)}-"):
+                        data.clear()
+                        continue
+                    try:
+                        total = int(content_range.rsplit("/", 1)[-1])
+                    except ValueError:
+                        total = None
+                elif response.headers.get("Content-Length"):
+                    try:
+                        total = int(response.headers["Content-Length"])
+                    except ValueError:
+                        total = None
+                while True:
+                    block = response.read(65536)
+                    if not block:
+                        break
+                    data.extend(block)
+        except IncompleteRead as exc:
+            data.extend(exc.partial or b"")
+            last = exc
+        except Exception as exc:  # noqa: BLE001 - retried below
+            last = exc
+            continue
+        if total is None or len(data) >= total:
+            return bytes(data)
+        last = IncompleteRead(bytes(data), total - len(data))
+    raise CollectionRefreshError(f"RSS 下载失败（{len(data)} 字节后中断）：{last}") from last
+
+
+CURL = "/usr/bin/curl"
+
+
+def _download_with_curl(url: str) -> bytes:
+    """Fallback for CDNs that reject Python's TLS handshake.
+
+    libsyn and firstory feeds answer `curl` normally but drop Python's
+    connection with `SSL: UNEXPECTED_EOF_WHILE_READING`.
+    """
+    if urlsplit(url).scheme not in {"http", "https"}:
+        raise CollectionRefreshError(f"不支持的 RSS 地址：{url}")
+    result = subprocess.run(
+        [CURL, "-fsSL", "--max-time", "180", "--retry", "2", "--retry-delay", "1", "--compressed",
+         "-A", "PolarBear/1.0", url],
+        capture_output=True,
+        timeout=200,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", "ignore").strip() or f"curl 退出码 {result.returncode}"
+        raise CollectionRefreshError(f"RSS 下载失败：{detail}")
+    return result.stdout
+
+
+def _load_items(url: str) -> list[dict[str, Any]]:
+    """Download and parse a feed, falling back to curl when the body is unusable.
+
+    A truncated response without `Content-Length` looks like a clean EOF, so the
+    parse result decides whether the download can be trusted.
+    """
+    errors: list[Exception] = []
+    for loader in (_download, _download_with_curl):
+        for _ in range(2):
+            try:
+                return parse_feed(loader(url))
+            except CollectionRefreshError as exc:
+                errors.append(exc)
+    raise errors[-1] if errors else CollectionRefreshError("RSS 解析失败")
+
+
 def _refresh_rss(conn: sqlite3.Connection, collection: sqlite3.Row) -> int:
     payload = json.loads(collection["source_payload"] or "{}")
     feed_url = payload.get("feedUrl")
     if not isinstance(feed_url, str) or not feed_url:
         raise UnsupportedCollection("合集缺少 RSS 地址")
-    request = Request(_https(feed_url), headers={"User-Agent": "PolarBear/1.0"})
-    try:
-        with urlopen(request, timeout=60) as response:
-            data = response.read()
-    except Exception as exc:  # noqa: BLE001 - network failure
-        raise CollectionRefreshError(f"RSS 下载失败：{exc}") from exc
-
-    items = parse_feed(data)
+    items = _load_items(_https(feed_url))
     known: set[str] = set()
     for row in conn.execute(
         "SELECT location_payload FROM tracks WHERE collection_id=? AND location_type='external'",
