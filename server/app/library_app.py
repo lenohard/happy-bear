@@ -36,6 +36,8 @@ from starlette.background import BackgroundTask
 
 from .collection_refresh import CollectionNotFound, CollectionRefreshError, refresh as refresh_collection
 from .library import LibraryStore
+from .library_ai import initialize as initialize_ai
+from .library_ai import router as ai_router
 from .media_mirror import USER_AGENT, MediaMirror, media_type
 
 logger = logging.getLogger(__name__)
@@ -412,6 +414,7 @@ def read_cover_by_path(path: str) -> FileResponse:
 
 app = FastAPI(title="PolarBear Library API", version="0.1.0")
 app.include_router(router)
+app.include_router(ai_router)
 
 
 @app.exception_handler(HTTPException)
@@ -428,6 +431,7 @@ def handle_http_exception(_: Request, exc: HTTPException) -> JSONResponse:
 def on_startup() -> None:
     store.initialize()
     mirror.initialize()
+    initialize_ai(store, mirror)
     logger.info("library snapshot ready: %s", store.status().to_dict())
 
 
@@ -448,7 +452,7 @@ class WebClient(StaticFiles):
 
     def asset_version(self) -> str:
         digest = hashlib.sha256()
-        for name in ("app.js", "styles.css"):
+        for name in ("app.js", "styles.css", "ai.js"):
             path = WEB_DIR / name
             digest.update(name.encode())
             digest.update(path.read_bytes() if path.exists() else b"")
@@ -461,6 +465,7 @@ class WebClient(StaticFiles):
             version = self.asset_version()
             html = path.read_text(encoding="utf-8")
             html = html.replace("./app.js", f"./app.js?v={version}")
+            html = html.replace("./ai.js", f"./ai.js?v={version}")
             html = html.replace("./styles.css", f"./styles.css?v={version}")
             headers = dict(NO_STORE)
             # One-shot cleanup of any copy an older deploy left in the browser

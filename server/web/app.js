@@ -209,6 +209,8 @@
     if (segments[0] === 'local') return { name: 'local', ...base };
     if (segments[0] === 'search') return { name: 'search', ...base };
     if (segments[0] === 'track') return { name: 'track', folderId: '', id: segments[1] || '', query };
+    if (segments[0] === 'ai') return { name: 'ai', ...base };
+    if (segments[0] === 'settings') return { name: 'settings', ...base };
     return { name: 'library', ...base };
   }
 
@@ -585,6 +587,7 @@
           <button class="btn btn-sm" type="button" data-action="selection-all">全选</button>
           <button class="btn btn-sm" type="button" data-action="selection-sync">同步</button>
           <button class="btn btn-sm" type="button" data-action="selection-download">下载</button>
+          <button class="btn btn-sm" type="button" data-action="selection-ai">转录并摘要</button>
           <button class="btn btn-sm btn-ghost" type="button" data-action="selection-close">完成</button>
         </div>
       </div>`;
@@ -689,6 +692,25 @@
       <section class="storage-summary"><div><span>已下载</span><strong>${complete.length} 首 · ${esc(fmtBytes(mirror.completeBytes) || '0 B')}</strong></div><div><span>磁盘可用</span><strong>${esc(fmtBytes(mirror.freeBytes) || '未知')}</strong></div></section>
       ${pending}${complete.length ? `<div class="local-files">${rows}</div>` : emptyHtml('暂无本地资源', '播放百度曲目时会按需下载。')}`;
   };
+
+  /* AI pages are React islands (server/web/src → ai.js). */
+  function aiBridge() {
+    return window.PolarBearAI || null;
+  }
+
+  function mountAiPage(view) {
+    const root = $('#view-root');
+    const bridge = aiBridge();
+    if (!bridge) {
+      root.innerHTML = errorBoxHtml(new ApiError('AI 组件未加载，请强制刷新页面。', 0, 'AI_BUNDLE'));
+      return;
+    }
+    root.innerHTML = '<div id="ai-page-slot"></div>';
+    bridge.mount($('#ai-page-slot'), { view });
+  }
+
+  views.ai = async function () { mountAiPage('jobs'); };
+  views.settings = async function () { mountAiPage('settings'); };
 
   views.search = async function (route) {
     const token = state.renderToken;
@@ -800,9 +822,24 @@
         </div>` : '<p class="detail-sub">这个曲目还没有生成摘要。</p>'}
       </section>
 
+      <div id="ai-track-slot"></div>
+
       <section class="detail-section"><h2>转录</h2><div id="transcript-body">${loadingHtml('正在加载转录…')}</div></section>`;
     hydrateCovers(root);
     loadTranscript(track.id);
+    const bridge = aiBridge();
+    const slot = $('#ai-track-slot');
+    if (bridge && slot) {
+      bridge.mount(slot, {
+        view: 'track',
+        trackId: track.id,
+        hasTranscript: Boolean(detail.transcript),
+        // A finished job wrote new rows: re-render so summary/transcript update.
+        onChanged: () => {
+          if (state.route.name === 'track' && state.route.id === track.id) renderRoute();
+        }
+      });
+    }
   };
 
   async function loadTranscript(trackId) {
@@ -1499,15 +1536,24 @@
         playTrack(id);
         break;
       case 'local-delete':
-        if (!window.confirm('删除这份本地音频？之后仍可重新下载。')) break;
+        openModal(`<div class="modal-head">
+            <div class="modal-head-text"><h2>删除本地音频</h2><p>之后仍可重新下载。</p></div>
+            <button class="icon-btn" type="button" data-action="close-modal" aria-label="关闭">✕</button>
+          </div>
+          <div class="modal-body"><div class="player-controls">
+            <button class="btn btn-sm" type="button" data-action="close-modal">取消</button>
+            <button class="btn btn-sm btn-danger" type="button" data-action="local-delete-confirm" data-id="${esc(id)}">删除</button>
+          </div></div>`);
+        break;
+      case 'local-delete-confirm':
         target.disabled = true;
         target.textContent = '删除中…';
         apiDelete('/v1/library/mirror/files/' + encodeURIComponent(id)).then(() => {
+          closeModal();
           loadMirrorStatus();
           renderRoute();
         }).catch((err) => {
-          target.disabled = false;
-          target.textContent = '删除本地文件';
+          closeModal();
           showNotice('删除失败：' + err.message, 'warn');
         });
         break;
@@ -1555,6 +1601,17 @@
       case 'selection-download':
         downloadTracks(Array.from(state.selection.ids));
         break;
+      case 'selection-ai': {
+        const ids = Array.from(state.selection.ids);
+        if (!ids.length || !window.PolarBearAI) break;
+        target.disabled = true;
+        // Default force=false: existing transcripts are kept, summary still runs.
+        window.PolarBearAI.enqueue(ids, 'transcribe_summary', false)
+          .then((result) => showNotice(`已提交 ${(result.jobs || []).length} 个 AI 任务，可在「AI 任务」查看进度。`))
+          .catch((err) => showNotice('提交 AI 任务失败：' + err.message, 'warn'))
+          .finally(() => { target.disabled = false; });
+        break;
+      }
       case 'more-tracks':
         loadMoreTracks();
         break;
@@ -1632,6 +1689,8 @@
   async function renderRoute() {
     const token = ++state.renderToken;
     clearTimeout(state.pollTimer);
+    // Unmount React islands before replacing their host DOM.
+    if (window.PolarBearAI) window.PolarBearAI.unmountAll();
     state.selection = { active: false, ids: new Set() };
     const route = parseRoute();
     state.route = route;

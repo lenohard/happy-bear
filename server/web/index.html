@@ -94,6 +94,14 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM7 9h10M7 12h7M7 15h4"/></svg>
         <span class="nav-text">本地资源</span>
       </button>
+      <button class="nav-item" type="button" data-action="nav" data-href="#/ai" data-route="#/ai">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.6L18.5 9l-4.7 1.4L12 15l-1.8-4.6L5.5 9l4.7-1.4zM18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z"/></svg>
+        <span class="nav-text">AI 任务</span>
+      </button>
+      <button class="nav-item" type="button" data-action="nav" data-href="#/settings" data-route="#/settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>
+        <span class="nav-text">模型设置</span>
+      </button>
 
     <div class="sidebar-section">
       <div class="sidebar-title"><span>文件夹</span><small id="folder-count"></small></div>
@@ -111,6 +119,7 @@
 <div id="modal-root" class="modal-root" hidden></div>
 <audio id="audio" preload="metadata"></audio>
 
+<script src="./ai.js"></script>
 <script src="./app.js"></script>
 </body>
 </html>

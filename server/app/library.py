@@ -42,14 +42,24 @@ def snapshot_dir() -> Path:
     return Path(os.environ.get("POLARBEAR_LIBRARY_SNAPSHOT_DIR") or (Path(__file__).parent.parent / "data" / "library"))
 
 
-def _json_object(value: Any) -> dict[str, Any] | None:
-    if not isinstance(value, str):
+def _json_value(value: Any) -> Any:
+    if not isinstance(value, str) or not value:
         return None
     try:
-        parsed = json.loads(value)
+        return json.loads(value)
     except json.JSONDecodeError:
         return None
+
+
+def _json_object(value: Any) -> dict[str, Any] | None:
+    parsed = _json_value(value)
     return parsed if isinstance(parsed, dict) else None
+
+
+def _string_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str) and item.strip()]
 
 
 def _cover(kind: Any, data: Any, dominant_color: Any) -> dict[str, Any]:
@@ -396,13 +406,13 @@ class LibraryStore:
         )
         if not row:
             return None
-        keywords: list[str] = []
-        parsed = _json_object(row.get("keywords_json"))
-        candidate = parsed.get("keywords") if parsed else None
-        if candidate is None:
-            candidate = parsed
-        if isinstance(candidate, list):
-            keywords = [item for item in candidate if isinstance(item, str)]
+        parsed = _json_value(row.get("keywords_json"))
+        if isinstance(parsed, list):
+            keywords = _string_list(parsed)
+        elif isinstance(parsed, dict):
+            keywords = _string_list(parsed.get("keywords"))
+        else:
+            keywords = []
         sections = self._query(
             "SELECT title, summary, start_time_ms FROM track_summary_sections WHERE track_summary_id = ? ORDER BY order_index",
             (str(row["id"]),),

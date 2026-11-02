@@ -36,6 +36,48 @@ Local media management:
   marks it available for download again. The web client exposes these controls under
   **本地资源**.
 
+## Transcription, AI summary and model settings
+
+The web client runs transcription and summaries itself (no remote-jobs
+service, no PostgreSQL). Sidebar **AI 任务** lists jobs; **模型设置** holds the
+gateway and Soniox settings; each track page has an **AI** section, and
+collection multi-select adds **转录并摘要**.
+
+- Jobs persist in `ai-jobs.sqlite` (default `server/data/library/`, override
+  `POLARBEAR_AI_JOBS_DB`); a single worker thread runs them, and jobs that were
+  running at restart are re-queued.
+- Settings live in `ai-config.json` (mode `0600`, override `POLARBEAR_AI_CONFIG`).
+  `GET /config` never returns keys, only `hasApiKey` / `hasSonioxApiKey`; an empty
+  key on `PUT` keeps the stored one. Soniox falls back to `SONIOX_API_KEY`.
+- Default model: DashScope `qwen3.7-plus` over Chat Completions. Responses and
+  Anthropic Messages are also supported.
+- Unsynced audio is fetched through the media mirror first. Soniox runs in a
+  child process so its proxy cleanup cannot affect the server.
+- Results are written to the shared iCloud `library.sqlite` inside one
+  transaction, guarded by `updated_at`: if iOS changed the transcript or summary
+  meanwhile, the write aborts and the old result stays. Existing transcripts are
+  only replaced when the job is created with `force: true`.
+
+All under `/v1/library/ai`:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /config` · `PUT /config` | model + Soniox settings (keys write-only) |
+| `GET /models` | model list proxied from `{baseUrl}/models` (`400` without a key) |
+| `GET /jobs?trackId=` | recent jobs, optionally for one track |
+| `POST /jobs` | `{"trackIds":[…],"type":"transcribe"\|"summary"\|"transcribe_summary","force":false}` |
+| `GET /jobs/{id}` | one job |
+| `POST /jobs/{id}/cancel` · `POST /jobs/{id}/retry` | cancel / re-queue |
+
+The React islands are built from `server/web/src` into `server/web/ai.js`
+(committed, served same-origin, no CDN):
+
+```bash
+cd server/web
+npm install        # or symlink an existing node_modules with react + esbuild
+npm run build      # writes ai.js
+```
+
 
 All under `/v1/library`:
 
@@ -118,8 +160,9 @@ tailscale serve --bg --https=8444 http://127.0.0.1:8082
 ## Limits
 
 - Library reads come from a read-only snapshot. The only writes to the iOS
-  database are `POST /collections/{id}/refresh` (new episodes only); playback
-  progress and AI summaries are still written by the desktop app.
+  database are `POST /collections/{id}/refresh` (new episodes only) and the AI
+  jobs above (transcripts and summaries). Playback progress is still written by
+  the desktop app.
 - Baidu and external (RSS) audio both mirror into `POLARBEAR_MEDIA_ROOT`;
   external files are fetched with `curl` when a CDN rejects Python's TLS.
 - Baidu files download asynchronously to `POLARBEAR_MEDIA_ROOT`; the web client
