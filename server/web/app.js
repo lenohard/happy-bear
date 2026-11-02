@@ -465,8 +465,9 @@
     const label = track.displayName || track.filename || '未命名曲目';
     const sub = subtitle || track.chapter || track.filename || '';
     const picked = state.selection.ids.has(track.id);
-    return `<div class="track-row ${track.isArchived ? 'archived' : ''}" data-track-id="${esc(track.id)}">
-      <label class="pick"><input type="checkbox" data-action="pick" data-id="${esc(track.id)}"
+    return `<div class="track-row ${track.isArchived ? 'archived' : ''}" data-track-id="${esc(track.id)}"
+      data-action="track" data-id="${esc(track.id)}" role="link" tabindex="0">
+      <label class="pick" data-action="pick" data-id="${esc(track.id)}"><input type="checkbox" data-action="pick" data-id="${esc(track.id)}"
         aria-label="选择 ${esc(label)}" ${picked ? 'checked' : ''}></label>
       <button class="play-btn ${isText ? 'text' : ''}" type="button" data-action="play" data-id="${esc(track.id)}"
         aria-label="${isText ? '阅读' : '播放'} ${esc(label)}" title="${isText ? '阅读文本' : '播放'}">${isText ? '▤' : '▶'}</button>
@@ -1517,6 +1518,14 @@
 
   /* ---------------- delegated actions ---------------- */
 
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    const row = event.target.closest('.track-row[data-action="track"]');
+    if (!row || event.target !== row) return;
+    event.preventDefault();
+    navigate('#/track/' + encodeURIComponent(row.dataset.id));
+  });
+
   document.addEventListener('click', (event) => {
     const target = event.target.closest('[data-action]');
     if (!target) return;
@@ -1559,7 +1568,14 @@
         break;
       case 'pick': {
         const input = target.tagName === 'INPUT' ? target : target.querySelector('input');
-        if (input) setPicked(id, input.checked);
+        if (input) {
+          const picked = target.tagName === 'INPUT' ? input.checked : !input.checked;
+          if (target.tagName !== 'INPUT') {
+            event.preventDefault();
+            input.checked = picked;
+          }
+          setPicked(id, picked);
+        }
         break;
       }
       case 'sync-track':
