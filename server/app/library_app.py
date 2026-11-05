@@ -32,7 +32,10 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.applications import Starlette
 from starlette.background import BackgroundTask
+from starlette.responses import RedirectResponse
+from starlette.routing import Mount, Route
 
 from .collection_refresh import CollectionNotFound, CollectionRefreshError, refresh as refresh_collection
 from .library import LibraryStore
@@ -477,3 +480,34 @@ class WebClient(StaticFiles):
 
 
 app.mount("/", WebClient(directory=WEB_DIR, html=True), name="web")
+
+
+def _serve_under_prefix(library_app: FastAPI, prefix: str) -> Starlette:
+    """Serve the API and the web client under a URL prefix such as ``/polarbear``.
+
+    tailscale serve forwards the whole path to this process and does not strip
+    the prefix, so the prefix is stripped here instead: ``Mount`` hands the child
+    app a prefix-less path, which keeps every route in this module (``/v1/...``
+    and the web client on ``/``) exactly as it is in root mode. The two redirect
+    routes cover the bare URLs -- ``<prefix>`` without a slash (the static files
+    mount only matches ``<prefix>/...``) and ``/``, which is what the old
+    port-8444 bookmark points at. Anything else does not match and is a 404.
+
+    A Starlette parent does not run a mounted app's lifespan, so the child's
+    startup handlers (snapshot, media mirror, AI queue) are handed over here.
+    """
+
+    async def to_client(_: Request) -> RedirectResponse:
+        return RedirectResponse(url=f"{prefix}/", status_code=301)
+
+    return Starlette(
+        routes=[Route("/", to_client), Route(prefix, to_client), Mount(prefix, app=library_app)],
+        lifespan=library_app.router.lifespan_context,
+    )
+
+
+BASE_PATH = os.environ.get("BASE_PATH", "").strip().rstrip("/")
+if BASE_PATH and not BASE_PATH.startswith("/"):
+    BASE_PATH = f"/{BASE_PATH}"
+if BASE_PATH:
+    app = _serve_under_prefix(app, BASE_PATH)

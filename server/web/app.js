@@ -88,6 +88,18 @@
     }
   }
 
+  /* The API paths used below are absolute ("/v1/...") in this file and in the
+     JSON the server returns (playback "localUrl"). Requests have to be relative
+     to the document instead, so the client keeps working when the service is
+     mounted under a prefix (BASE_PATH, e.g. https://host/polarbear/). Relative
+     "v1/..." URLs resolve to /v1/... at the root and to /polarbear/v1/... under
+     the prefix; anything that is not an API path (external audio URLs) is
+     returned untouched. */
+  function relUrl(path) {
+    const value = String(path || '');
+    return value.indexOf('/v1/') === 0 ? value.slice(1) : value;
+  }
+
   function buildUrl(path, params) {
     const search = new URLSearchParams();
     if (params) {
@@ -96,8 +108,9 @@
         if (value !== undefined && value !== null && value !== '') search.set(key, String(value));
       });
     }
+    const base = relUrl(path);
     const query = search.toString();
-    return query ? `${path}?${query}` : path;
+    return query ? `${base}?${query}` : base;
   }
 
   function apiGet(path, params) {
@@ -129,7 +142,7 @@
       init.headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(body);
     }
-    return fetch(path, init).then(async (res) => {
+    return fetch(relUrl(path), init).then(async (res) => {
       if (!res.ok) {
         let message = `请求失败（HTTP ${res.status}）`;
         try { const body = await res.json(); const payload = body && (body.error || body.detail || body); message = String((payload && payload.message) || message); } catch (err) { /* non-JSON error body */ }
@@ -141,7 +154,7 @@
 
 
   function apiDelete(path) {
-    return fetch(path, { method: 'DELETE', headers: { Accept: 'application/json' }, cache: 'no-store' }).then(async (res) => {
+    return fetch(relUrl(path), { method: 'DELETE', headers: { Accept: 'application/json' }, cache: 'no-store' }).then(async (res) => {
       if (!res.ok) {
         let message = `请求失败（HTTP ${res.status}）`;
         try { const body = await res.json(); const payload = body && (body.error || body.detail || body); message = String((payload && payload.message) || message); } catch (err) { /* non-JSON error body */ }
@@ -342,7 +355,7 @@
     const relative = data && data.relativePath ? String(data.relativePath) : '';
     const stamp = relative ? relative.replace(/\.[^.]+$/, '').split('-').pop() : '';
     const version = stamp ? `?v=${encodeURIComponent(stamp)}` : '';
-    return `/v1/library/covers/${encodeURIComponent(collection.id)}${version}`;
+    return relUrl(`/v1/library/covers/${encodeURIComponent(collection.id)}${version}`);
   }
 
   function coverHtml(collection) {
@@ -993,7 +1006,7 @@
 
   function startDownload(url) {
     const anchor = document.createElement('a');
-    anchor.href = url;
+    anchor.href = relUrl(url);
     anchor.rel = 'noopener';
     document.body.appendChild(anchor);
     anchor.click();
@@ -1314,6 +1327,7 @@
   }
 
   function startAudio(track, url) {
+    const src = relUrl(url);
     const apiPosition = track.playback ? Number(track.playback.position) || 0 : 0;
     const localPosition = savedPosition(track.id);
     const resumeAt = localPosition > 0 ? localPosition : apiPosition;
@@ -1321,10 +1335,10 @@
 
     state.player.track = track;
     state.player.subtitle = track.chapter || track.filename || '';
-    state.player.source = url;
+    state.player.source = src;
     state.player.playing = false;
     state.player.pendingResume = pending;
-    audio.src = url;
+    audio.src = src;
     renderPlayer();
     updateMediaSession();
     updateMediaSessionState();

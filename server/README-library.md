@@ -53,6 +53,11 @@ collection multi-select adds **转录并摘要**.
   Anthropic Messages are also supported.
 - Unsynced audio is fetched through the media mirror first. Soniox runs in a
   child process so its proxy cleanup cannot affect the server.
+- Before reading the source library, the server checks whether macOS evicted
+  its contents (the `dataless` flag). It requests an iCloud download of the database
+  and any evicted WAL/SHM files and waits up to 60 seconds. A failed download stops
+  the job before paid API calls with a specific iCloud error; snapshot refresh uses
+  the same check. It never replaces the source library with an older snapshot.
 - Results are written to the shared iCloud `library.sqlite` inside one
   transaction, guarded by `updated_at`: if iOS changed the transcript or summary
   meanwhile, the write aborts and the old result stays. Existing transcripts are

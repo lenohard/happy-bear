@@ -27,6 +27,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from .library import snapshot_dir
+from .library_source import connect_source as _connect_source
 from .soniox_client import DEFAULT_MODEL as DEFAULT_SONIOX_MODEL
 
 logger = logging.getLogger("app.library_ai")
@@ -357,15 +358,6 @@ Transcript segments:
 {_clip(chr(10).join(excerpt) or "No transcript available.")}
 """
     return system, user
-
-
-def _connect_source(path: Path) -> sqlite3.Connection:
-    if not path.exists():
-        raise RuntimeError(f"找不到书库数据库：{path}")
-    conn = sqlite3.connect(str(path), timeout=15)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout = 15000")
-    return conn
 
 
 class AiService:
@@ -735,7 +727,7 @@ class AiService:
             return
         track = detail["track"]
         collection = detail.get("collection")
-        self._touch(job_id, phase="读取曲目", progress=0.02)
+        self._touch(job_id, phase="检查书库（需要时从 iCloud 下载）", progress=0.02)
         needs_summary = job["type"] in {"summary", "transcribe_summary"}
         transcript = self._latest_transcript(job["track_id"])
         snapshot_ok = True
@@ -1188,7 +1180,10 @@ class AiService:
 
     def _refresh_snapshot(self) -> bool:
         try:
-            self.store.refresh(force=True)
+            status = self.store.refresh(force=True)
+            if status.error or not status.db_ready:
+                logger.error("library snapshot refresh after AI write failed: %s", status.error or "数据库尚未就绪")
+                return False
             return True
         except Exception:
             logger.exception("library snapshot refresh after AI write failed")

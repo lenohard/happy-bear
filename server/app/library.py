@@ -22,6 +22,8 @@ import threading
 import time
 from typing import Any
 
+from .library_source import ensure_local_database
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_SOURCE = (
@@ -214,6 +216,7 @@ class LibraryStore:
     def _copy_snapshot(self) -> None:
         if not self.source.exists():
             raise FileNotFoundError(f"未找到 iCloud 数据库：{self.source}")
+        ensure_local_database(self.source)
         self.snapshot.parent.mkdir(parents=True, exist_ok=True)
         staging = self.snapshot.with_suffix(".sqlite.part")
         if staging.exists():

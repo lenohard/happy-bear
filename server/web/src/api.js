@@ -10,6 +10,14 @@ export class ApiError extends Error {
   }
 }
 
+/* Same as app.js relUrl(): the API paths callers pass are absolute ("/v1/..."),
+   but requests must be relative to the document, so the AI islands work both at
+   "/" and behind a prefix (BASE_PATH, e.g. https://host/polarbear/). */
+function relUrl(path) {
+  const value = String(path || '');
+  return value.indexOf('/v1/') === 0 ? value.slice(1) : value;
+}
+
 function buildUrl(path, params) {
   if (!params) return path;
   const search = new URLSearchParams();
@@ -39,7 +47,7 @@ async function request(method, path, body) {
   }
   let res;
   try {
-    res = await fetch(path, init);
+    res = await fetch(relUrl(path), init);
   } catch (err) {
     throw new ApiError('无法连接到服务器，请检查网络或服务是否在运行。', 0, 'NETWORK');
   }
