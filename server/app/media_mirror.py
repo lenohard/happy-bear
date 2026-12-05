@@ -20,11 +20,12 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
+from .config import data_root
 from .library import LibraryStore
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_ROOT = Path(__file__).parent.parent / "data" / "media"
+DEFAULT_ROOT = data_root() / "data" / "media"
 TOKEN_PATH = Path.home() / "Library/Application Support/PolarBear/credentials/baidu-token.json"
 DOWNLOAD_URL = "https://d.pcs.baidu.com/rest/2.0/pcs/file"
 CURL = "/usr/bin/curl"

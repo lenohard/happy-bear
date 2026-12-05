@@ -14,14 +14,17 @@ POLARBEAR_LIBRARY_DB="$HOME/Library/Mobile Documents/iCloud~com~senaca~audiobook
 - **No token.** The API is unauthenticated, so it must stay reachable only from
   your own devices: bind it to `127.0.0.1` and expose it through
   `tailscale serve` (tailnet-only). Never bind it to `0.0.0.0`.
+- `HAPPYBEAR_DATA_ROOT` (default `/Volumes/Mote/happy-bear-data`): root for runtime
+  data (library snapshot, cover cache, media manifest). The service refuses to start
+  when it is unavailable rather than writing inside the checkout.
 - `POLARBEAR_LIBRARY_DB` (default): path to the iOS database. Queries read a copy
   (database plus `-wal`/`-shm`) opened read-only; only `POST
   /v1/library/collections/{id}/refresh` writes, appending new tracks so iOS and the
   web client keep one library.
-- `POLARBEAR_LIBRARY_SNAPSHOT_DIR` (default `server/data/library`): snapshot location.
+- `POLARBEAR_LIBRARY_SNAPSHOT_DIR` (default `$HAPPYBEAR_DATA_ROOT/data/library`): snapshot location.
 - `POLARBEAR_MEDIA_ROOT` (recommended `/Volumes/PolarBearMedia`): local audio
   mirror root. The server owns `audio/` below this path.
-- `POLARBEAR_MEDIA_MANIFEST` (default local `server/data/media/manifest.sqlite`):
+- `POLARBEAR_MEDIA_MANIFEST` (default `$HAPPYBEAR_DATA_ROOT/data/media/manifest.sqlite`):
   download manifest. Keep this SQLite file on a local filesystem, not a network
   mounted external volume.
 - `POLARBEAR_BAIDU_TOKEN_FILE` (default `~/Library/Application Support/PolarBear/credentials/baidu-token.json`): existing Baidu OAuth token file.
@@ -43,7 +46,7 @@ service, no PostgreSQL). Sidebar **AI 任务** lists jobs; **模型设置** hold
 gateway and Soniox settings; each track page has an **AI** section, and
 collection multi-select adds **转录并摘要**.
 
-- Jobs persist in `ai-jobs.sqlite` (default `server/data/library/`, override
+- Jobs persist in `ai-jobs.sqlite` (default `$HAPPYBEAR_DATA_ROOT/data/library/`, override
   `POLARBEAR_AI_JOBS_DB`); a single worker thread runs them, and jobs that were
   running at restart are re-queued.
 - Settings live in `ai-config.json` (mode `0600`, override `POLARBEAR_AI_CONFIG`).
@@ -111,7 +114,7 @@ All under `/v1/library`:
 | `GET /mirror/statuses?ids=` or `?collectionId=&archivedOnly=` | batched download state for row badges |
 | `GET /mirror/tracks/{id}/status` | one track's download progress |
 | `GET /tracks/{id}/audio` | local audio with HTTP Range support |
-| `GET /covers/{collectionId}` | cover image bytes from `server/data/covers` (week-long `Cache-Control`) |
+| `GET /covers/{collectionId}` | cover image bytes from `$HAPPYBEAR_DATA_ROOT/data/covers` (week-long `Cache-Control`) |
 | `GET /cover?path=CollectionCovers/…` | cover image bytes by relative path |
 
 Errors are JSON: `{"error":{"code":"…","message":"…"}}`.
@@ -121,7 +124,7 @@ Errors are JSON: `{"error":{"code":"…","message":"…"}}`.
 `server/web` is a dependency-free, responsive client (phone + desktop). It talks
 to the API on the same origin — no token, no login screen.
 
-Covers are copied once out of iCloud into `server/data/covers` (dataless
+Covers are copied once out of iCloud into `$HAPPYBEAR_DATA_ROOT/data/covers` (dataless
 `CollectionCovers` files raise `Errno 11` on read), then served with a long
 browser cache; the URL carries the source timestamp so replaced covers refresh.
 

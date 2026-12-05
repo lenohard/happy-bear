@@ -22,6 +22,7 @@ import threading
 import time
 from typing import Any
 
+from .config import data_root
 from .library_source import ensure_local_database
 
 logger = logging.getLogger(__name__)
@@ -31,9 +32,7 @@ DEFAULT_SOURCE = (
     / "Library/Mobile Documents/iCloud~com~senaca~audiobookplayer/Documents/library.sqlite"
 )
 SIDECARS = ("", "-wal", "-shm")
-COVER_CACHE = Path(
-    os.environ.get("POLARBEAR_COVER_CACHE") or Path(__file__).parent.parent / "data" / "covers"
-)
+COVER_CACHE = Path(os.environ.get("POLARBEAR_COVER_CACHE") or data_root() / "data" / "covers")
 
 
 def source_path() -> Path:
@@ -41,7 +40,7 @@ def source_path() -> Path:
 
 
 def snapshot_dir() -> Path:
-    return Path(os.environ.get("POLARBEAR_LIBRARY_SNAPSHOT_DIR") or (Path(__file__).parent.parent / "data" / "library"))
+    return Path(os.environ.get("POLARBEAR_LIBRARY_SNAPSHOT_DIR") or data_root() / "data" / "library")
 
 
 def _json_value(value: Any) -> Any:

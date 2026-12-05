@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.exceptions import RequestValidationError
 
 from .auth import AuthDep
+from .config import data_root
 from . import db
 from .models import CreateJobRequest, JobResponse
 from .storage import input_path, delete_job_files
@@ -23,7 +24,7 @@ from .workers import clear_cancel, request_cancel, run_job
 logger = logging.getLogger(__name__)
 
 # Configure app-level logging to file
-_log_dir = Path(__file__).parent.parent / "logs"
+_log_dir = data_root() / "logs"
 _log_dir.mkdir(parents=True, exist_ok=True)
 _log_format = logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
 

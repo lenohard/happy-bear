@@ -19,7 +19,7 @@ uv pip install -r <(uv pip compile pyproject.toml)
 ```bash
 cd server
 REMOTE_JOBS_TOKEN=your-token-here \
-REMOTE_JOBS_STORAGE=./storage \
+HAPPYBEAR_DATA_ROOT=/Volumes/Mote/happy-bear-data \
 REMOTE_JOBS_DATABASE_URL=postgresql://user:password@127.0.0.1:5432/audiobook_jobs \
 uvicorn app.main:app --host 0.0.0.0 --port 8081 --reload
 ```
@@ -43,8 +43,12 @@ uvicorn app.main:app --host 0.0.0.0 --port 8081 --reload
 - Port `8081` is recommended if `8080` is occupied by OrbStack.
 
 ## Environment Variables
+- `HAPPYBEAR_DATA_ROOT` (default `/Volumes/Mote/happy-bear-data`): root for runtime
+  data — `storage/`, `logs/` and (for the library server) `data/{library,covers,media}`.
+  Keep it on a mounted local volume; the service exits with a clear error when it
+  is unavailable instead of writing inside the checkout.
 - `REMOTE_JOBS_TOKEN` (required): bearer token
-- `REMOTE_JOBS_STORAGE` (default `./storage`)
+- `REMOTE_JOBS_STORAGE` (default `$HAPPYBEAR_DATA_ROOT/storage`)
 - `REMOTE_JOBS_DATABASE_URL` (required): PostgreSQL DSN
 - `SONIOX_API_KEY` (optional): enables STT processing
 - `VERCEL_AI_GATEWAY_API_KEY` (optional): enables AI processing
