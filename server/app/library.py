@@ -129,6 +129,9 @@ COLLECTION_COLUMNS = """
   SUM(CASE WHEN ps.track_id IS NOT NULL AND ps.position > 0 THEN 1 ELSE 0 END) AS listened_count,
   MAX(ps.updated_at) AS last_played
 """
+# Every query using COLLECTION_COLUMNS must join playback_states per track
+# (`ps.track_id = t.id`). Joining on `ps.collection_id = c.id` multiplies each
+# track by the collection's playback rows and inflates track_count/listened_count.
 
 
 @dataclass
@@ -304,7 +307,7 @@ class LibraryStore:
         rows = self._query(
             f"SELECT {COLLECTION_COLUMNS} FROM collections c "
             f"LEFT JOIN tracks t ON t.collection_id=c.id{track_archive} "
-            f"LEFT JOIN playback_states ps ON ps.collection_id=c.id "
+            f"LEFT JOIN playback_states ps ON ps.track_id=t.id "
             f"WHERE {condition} {archive} GROUP BY c.id ORDER BY c.title COLLATE NOCASE",
             params,
         )
@@ -389,7 +392,7 @@ class LibraryStore:
         collection_rows = self._query(
             f"SELECT {COLLECTION_COLUMNS} FROM collections c "
             "LEFT JOIN tracks t ON t.collection_id=c.id "
-            "LEFT JOIN playback_states ps ON ps.collection_id=c.id "
+            "LEFT JOIN playback_states ps ON ps.track_id=t.id "
             "WHERE COALESCE(c.is_archived,0)=0 AND (c.title LIKE ? OR c.author LIKE ? OR c.description LIKE ?) "
             "GROUP BY c.id ORDER BY c.title COLLATE NOCASE LIMIT ?",
             (pattern, pattern, pattern, collection_limit),
