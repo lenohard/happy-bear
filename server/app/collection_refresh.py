@@ -23,6 +23,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 from .library import LibraryStore
+from .library_source import connect_source
 
 logger = logging.getLogger(__name__)
 
@@ -59,13 +60,16 @@ def _media_kind(filename: str) -> str:
 
 
 def _connect(store: LibraryStore) -> sqlite3.Connection:
-    source = store.source
-    if not source.exists():
-        raise CollectionRefreshError(f"找不到 iCloud 数据库：{source}")
-    conn = sqlite3.connect(str(source), timeout=15)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout = 15000")
-    return conn
+    """Open the iCloud source database, materialising it first if evicted.
+
+    `connect_source` downloads an evicted placeholder and turns SQLite I/O
+    failures into a readable message, so an unreadable library surfaces as a
+    409 with an explanation instead of a bare 500.
+    """
+    try:
+        return connect_source(store.source)
+    except (RuntimeError, sqlite3.Error) as exc:
+        raise CollectionRefreshError(str(exc)) from exc
 
 
 # ---------------------------------------------------------------- Baidu Netdisk

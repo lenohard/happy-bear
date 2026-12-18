@@ -1660,6 +1660,10 @@
           .then((result) => {
             loadStatus();
             return renderRoute().then(() => {
+              if (result.snapshotError) {
+                showNotice(`曲目已写入书库，但页面数据刷新失败：${result.snapshotError}`, 'warn');
+                return;
+              }
               showNotice(result.added ? `新增 ${result.added} 个曲目（共 ${result.total} 个）` : `已是最新，共 ${result.total} 个曲目`);
             });
           })

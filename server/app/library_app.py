@@ -83,7 +83,14 @@ def refresh_one_collection(collection_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)})
     except CollectionRefreshError as exc:
         raise HTTPException(status_code=409, detail={"code": "COLLECTION_REFRESH_FAILED", "message": str(exc)})
-    store.refresh(force=True)
+    except Exception as exc:  # noqa: BLE001 - never surface a bare 500 to the client
+        logger.exception("collection refresh crashed: %s", collection_id)
+        raise HTTPException(status_code=503, detail={"code": "COLLECTION_REFRESH_UNAVAILABLE", "message": f"刷新失败：{exc}"})
+    status = store.refresh(force=True)
+    if status.error:
+        # New tracks are already in the shared database; only the read snapshot
+        # is stale, so say so instead of pretending the page is up to date.
+        result = {**result, "snapshotError": status.error}
     return result
 
 
