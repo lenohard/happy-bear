@@ -666,6 +666,18 @@
     return track;
   }
 
+  // Time label that jumps the player to that position. Plain text when the track
+  // cannot be played (text tracks, unavailable audio).
+  function jumpChip(trackId, ms, label) {
+    const start = Math.max(0, Math.round(Number(ms) || 0));
+    const clock = fmtClock(start);
+    const title = label ? `<b>${esc(label)}</b>` : '';
+    const track = state.trackCache.get(trackId);
+    const playable = Boolean(track) && track.playable !== false && track.locationType !== 'text' && track.locationType !== 'cachedText';
+    if (!playable) return `<span class="jump-head"><span class="jump-time">${clock}</span>${title}</span>`;
+    return `<button class="jump-head" type="button" data-action="jump" data-id="${esc(trackId)}" data-ms="${start}" title="从 ${clock} 开始播放"><span class="jump-time">▶ ${clock}</span>${title}</button>`;
+  }
+
   function renderMoreTracks() {
     const host = $('#track-more');
     if (!host) return;
@@ -881,8 +893,8 @@
           ${summary.title ? `<h3 class="summary-title">${esc(summary.title)}</h3>` : ''}
           ${summary.body ? `<p class="summary-body">${esc(summary.body)}</p>` : ''}
           ${summary.keywords && summary.keywords.length ? `<div class="keywords">${summary.keywords.map((word) => `<span>${esc(word)}</span>`).join('')}</div>` : ''}
-          ${summary.sections && summary.sections.length ? `<details class="summary-sections"><summary>${summary.sections.length} 个章节摘要</summary>
-            ${summary.sections.map((section) => `<div class="summary-section"><b>${esc(section.title || fmtClock(section.startMs))}</b><p>${esc(section.summary)}</p></div>`).join('')}
+          ${summary.sections && summary.sections.length ? `<details class="summary-sections" open><summary>${summary.sections.length} 个章节摘要 · 点时间可跳转</summary>
+            ${summary.sections.map((section) => `<div class="summary-section">${jumpChip(track.id, section.startMs, section.title)}<p>${esc(section.summary)}</p></div>`).join('')}
           </details>` : ''}
         </div>` : '<p class="detail-sub">这个曲目还没有生成摘要。</p>'}
       </section>
@@ -919,7 +931,7 @@
         <p class="detail-sub">${segments.length} 段 · ${esc(data.language || '未知语言')}</p>
         ${segments.length ? `<div class="transcript-segments">${segments.map((segment) => `
           <div class="segment">
-            <time>${fmtClock(segment.startMs)}</time>
+            ${jumpChip(trackId, segment.startMs)}
             <div class="seg-text">${segment.speaker ? `<span class="speaker">${esc(segment.speaker)}</span>` : ''}${esc(segment.text)}</div>
           </div>`).join('')}</div>` : '<p class="detail-sub">转录没有分段内容。</p>'}
         <div class="player-controls" style="margin-top:12px">
@@ -1254,6 +1266,22 @@
   function seekBy(delta) {
     if (!state.player.track) return;
     seekTo((audio.currentTime || 0) + delta);
+  }
+
+  // Play `trackId` from `ms`: seek when it is already loaded, otherwise load it
+  // first and jump once its metadata is known.
+  async function jumpTo(trackId, ms) {
+    const seconds = Math.max(0, (Number(ms) || 0) / 1000);
+    const apply = () => {
+      seekTo(seconds);
+      audio.play().catch(() => showNotice('播放失败，请检查网络连接。'));
+    };
+    const loaded = Boolean(state.player.track) && state.player.track.id === trackId;
+    if (!loaded) await playTrack(trackId, true);
+    // playTrack gives up for text tracks or missing sources: never seek another track.
+    if (!state.player.track || state.player.track.id !== trackId) return;
+    if (audio.readyState >= 1) apply();
+    else audio.addEventListener('loadedmetadata', apply, { once: true });
   }
 
   function updateMediaSession() {
@@ -1627,6 +1655,9 @@
         break;
       case 'play':
         playTrack(id);
+        break;
+      case 'jump':
+        jumpTo(id, Number(target.dataset.ms) || 0);
         break;
       case 'local-delete':
         openModal(`<div class="modal-head">

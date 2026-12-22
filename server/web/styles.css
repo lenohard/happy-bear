@@ -584,6 +584,12 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
 .summary-section b { font-size: 15px; font-weight: 600; }
 .summary-section p { margin: 3px 0 0; color: var(--muted); font-size: 15px; line-height: 1.6; }
 
+.jump-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+button.jump-head { cursor: pointer; }
+.jump-head .jump-time { color: var(--accent); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+button.jump-head:hover .jump-time, button.jump-head:hover b { text-decoration: underline; }
+.segment .jump-head { padding-top: 2px; }
+
 .transcript-segments { display: flex; flex-direction: column; gap: 2px; max-height: 460px; overflow-y: auto; }
 
 .segment {
