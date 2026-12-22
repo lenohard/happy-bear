@@ -37,6 +37,9 @@ DEFAULT_MODEL = "qwen3.7-plus"
 PROTOCOLS = ("chat", "response", "message")
 PROTOCOL_PATHS = {"chat": "/chat/completions", "response": "/responses", "message": "/messages"}
 JOB_TYPES = ("transcribe", "summary", "transcribe_summary")
+# Only used for the Anthropic-style protocol, whose upstreams require max_tokens and
+# do not always advertise a ceiling; large enough that reasoning cannot eat it all.
+MESSAGE_MAX_TOKENS_FALLBACK = 131072
 TERMINAL = {"succeeded", "failed", "canceled"}
 
 router = APIRouter(prefix="/v1/library/ai")
@@ -372,6 +375,7 @@ class AiService:
         self._thread: threading.Thread | None = None
         self._procs: dict[str, subprocess.Popen[str]] = {}
         self._proc_lock = threading.Lock()
+        self._max_tokens_cache: dict[tuple[str, str], int] = {}
 
     def start(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1040,20 +1044,57 @@ class AiService:
     def _llm_body(self, raw: dict[str, Any], model: str, system: str, user: str) -> dict[str, Any]:
         protocol = raw.get("protocol") or "chat"
         effort = str(raw.get("reasoningEffort") or "")
+        # No output-length cap: the gateway applies the model's own limit, and a
+        # client-side cap makes reasoning models spend the whole budget thinking
+        # and answer nothing (502 "cut at its length").
         if protocol == "response":
-            body: dict[str, Any] = {"model": model, "instructions": system, "input": user, "max_output_tokens": 8192}
+            body: dict[str, Any] = {"model": model, "instructions": system, "input": user}
         elif protocol == "message":
-            body = {"model": model, "system": system, "messages": [{"role": "user", "content": user}], "max_tokens": 8192}
+            # Anthropic-style endpoints reject a request without max_tokens (400
+            # "Field required"), so send the model's own ceiling rather than a cap.
+            body = {
+                "model": model,
+                "system": system,
+                "messages": [{"role": "user", "content": user}],
+                "max_tokens": self._message_max_tokens(raw, model),
+            }
         else:
             body = {
                 "model": model,
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
                 "temperature": 0.2,
-                "max_tokens": 8192,
             }
         if effort and effort != "none" and protocol != "message":
             body["reasoning_effort"] = effort
         return body
+
+    def _message_max_tokens(self, raw: dict[str, Any], model: str) -> int:
+        base = normalize_base(str(raw.get("baseUrl") or ""))
+        cache_key = (base, model)
+        cached = self._max_tokens_cache.get(cache_key)
+        if cached:
+            return cached
+        key = str(raw.get("apiKey") or "").strip()
+        limit = MESSAGE_MAX_TOKENS_FALLBACK
+        try:
+            response = httpx.get(
+                models_url(base),
+                headers={"Authorization": f"Bearer {key}", "x-api-key": key},
+                timeout=30,
+                trust_env=False,
+            )
+            response.raise_for_status()
+            data = response.json().get("data")
+            for item in data if isinstance(data, list) else []:
+                if isinstance(item, dict) and item.get("id") == model:
+                    value = item.get("max_output_tokens")
+                    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                        limit = value
+                    break
+        except (httpx.HTTPError, json.JSONDecodeError, AttributeError, TypeError):
+            pass
+        self._max_tokens_cache[cache_key] = limit
+        return limit
 
     def _llm_text(self, protocol: str, payload: dict[str, Any]) -> str:
         if protocol == "response":
