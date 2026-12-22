@@ -192,6 +192,57 @@
     persistResume();
   }
 
+  /* Server timestamps are UTC "yyyy-MM-dd HH:mm:ss.SSS" (the format the iOS app
+     writes and reads back), so they need an explicit UTC parse to be comparable
+     with the browser's local epoch milliseconds. */
+  function parseServerTime(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?/.exec(String(value || ''));
+    if (!match) return 0;
+    const ms = Date.UTC(
+      Number(match[1]), Number(match[2]) - 1, Number(match[3]),
+      Number(match[4]), Number(match[5]), Number(match[6]),
+      Number((match[7] || '0').padEnd(3, '0'))
+    );
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
+  /* Progress is written back to the server so the phone sees it: the server
+     keeps the newer of the two (last write wins on the recorded time), which is
+     why the entry's own `updatedAt` — not "now" — is sent. */
+  const pushedAt = {};
+
+  function pushResume(trackId) {
+    const entry = state.resume[trackId];
+    if (!trackId || !entry || !entry.updatedAt) return;
+    if (pushedAt[trackId] === entry.updatedAt) return;
+    pushedAt[trackId] = entry.updatedAt;
+    const body = JSON.stringify({
+      position: Number(entry.position) || 0,
+      duration: Number(entry.duration) || null,
+      at: entry.updatedAt
+    });
+    fetch(relUrl(`/v1/library/tracks/${encodeURIComponent(trackId)}/playback`), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body,
+      cache: 'no-store',
+      keepalive: true
+    }).then((res) => (res.ok ? res.json() : null)).then((data) => {
+      if (!data || data.applied !== false || !data.playback) return;
+      const remoteAt = parseServerTime(data.playback.updatedAt);
+      const playing = state.player.track && state.player.track.id === trackId && !audio.paused;
+      if (playing || remoteAt <= (Number(entry.updatedAt) || 0)) return;
+      // 另一个客户端（比如手机）写了更新的进度：采纳它，别让本地旧记录盖回去。
+      state.resume[trackId] = {
+        position: Math.max(0, Math.floor(Number(data.playback.position) || 0)),
+        duration: Number(data.playback.duration) || entry.duration || null,
+        updatedAt: remoteAt
+      };
+      pushedAt[trackId] = remoteAt;
+      persistResume();
+    }).catch(() => { delete pushedAt[trackId]; });
+  }
+
   function savedPosition(trackId) {
     const entry = state.resume[trackId];
     if (!entry) return 0;
@@ -1330,7 +1381,11 @@
     const src = relUrl(url);
     const apiPosition = track.playback ? Number(track.playback.position) || 0 : 0;
     const localPosition = savedPosition(track.id);
-    const resumeAt = localPosition > 0 ? localPosition : apiPosition;
+    // Whichever client recorded progress last wins; an old local entry must not
+    // override a newer position that came from the phone.
+    const localAt = Number((state.resume[track.id] || {}).updatedAt) || 0;
+    const apiAt = track.playback ? parseServerTime(track.playback.updatedAt) : 0;
+    const resumeAt = localAt > apiAt ? localPosition : apiPosition;
     const pending = resumeAt > 3 ? resumeAt : null;
 
     state.player.track = track;
@@ -1460,26 +1515,41 @@
     state.player.playing = false;
     renderPlayer();
     updateMediaSessionState();
-    if (state.player.track) rememberPosition(state.player.track.id, audio.currentTime, isFinite(audio.duration) ? audio.duration : null);
+    if (state.player.track) {
+      rememberPosition(state.player.track.id, audio.currentTime, isFinite(audio.duration) ? audio.duration : null);
+      pushResume(state.player.track.id);
+    }
   });
   audio.addEventListener('ended', () => {
     state.player.playing = false;
     renderPlayer();
     updateMediaSessionState();
-    if (state.player.track) rememberPosition(state.player.track.id, 0, isFinite(audio.duration) ? audio.duration : null);
+    if (state.player.track) {
+      rememberPosition(state.player.track.id, 0, isFinite(audio.duration) ? audio.duration : null);
+      pushResume(state.player.track.id);
+    }
   });
   audio.addEventListener('error', () => {
     if (!state.player.track) return;
     showNotice('播放失败：音频地址无法访问。');
   });
   window.addEventListener('beforeunload', () => {
-    if (state.player.track) rememberPosition(state.player.track.id, audio.currentTime, isFinite(audio.duration) ? audio.duration : null);
+    if (!state.player.track) return;
+    // Only re-stamp while actually playing: a paused tab would otherwise claim
+    // its old position is newer than what the phone has played since.
+    if (!audio.paused) rememberPosition(state.player.track.id, audio.currentTime, isFinite(audio.duration) ? audio.duration : null);
+    pushResume(state.player.track.id);
   });
 
   setInterval(() => {
     if (!state.player.track || audio.paused) return;
     rememberPosition(state.player.track.id, audio.currentTime, isFinite(audio.duration) ? audio.duration : null);
   }, 3000);
+
+  setInterval(() => {
+    if (!state.player.track || audio.paused) return;
+    pushResume(state.player.track.id);
+  }, 10000);
 
   registerMediaSession();
 

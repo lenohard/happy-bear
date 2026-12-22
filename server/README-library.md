@@ -103,6 +103,7 @@ All under `/v1/library`:
 | `GET /tracks/{id}/transcript?fullText=1` | transcript segments |
 | `GET /tracks/{id}/text` | text track content |
 | `GET /tracks/{id}/playback` | playable source (`baidu` path or `external` URL); `localUrl` when a server copy exists |
+| `POST /tracks/{id}/playback` | store web playback progress in the shared library (`{"position":…, "duration":…, "at":<epoch ms>}`); returns `{"applied":bool,"playback":{…}}` — `applied:false` means a newer position (e.g. from the phone) is already there |
 | `GET /tracks/{id}/download` | audio download for the browser (`attachment`); local copy, or the podcast URL proxied when unsynced |
 | `GET /mirror/status` | local mirror counts, bytes, disk space, and readiness |
 | `POST /mirror/start` | enqueue all not-yet-downloaded Baidu tracks |
@@ -137,6 +138,15 @@ Collection pages expose per-track `同步` (fetch the audio into the server medi
 root) and `下载` (save it to the current device), plus `选择` for multi-select
 batches, `同步合集` for a whole collection, and `打包下载` for a single zip.
 
+Playback progress is two-way with the iOS app: the client keeps its own
+`localStorage` record (with the time it was recorded) and posts it to
+`POST /tracks/{id}/playback` every 10 s while playing, on pause, on end and on
+unload. The server writes the newer of the two into the shared
+`playback_states` row (last write wins on the recorded time), so a stale tab
+cannot overwrite a position the phone played later; iCloud then carries the
+file to the phone. On resume the client starts from whichever record is newer
+(local or server) instead of always preferring the local one.
+
 ## Smoke test
 
 ```bash
@@ -168,9 +178,13 @@ tailscale serve --bg --https=8444 http://127.0.0.1:8082
 ## Limits
 
 - Library reads come from a read-only snapshot. The only writes to the iOS
-  database are `POST /collections/{id}/refresh` (new episodes only) and the AI
-  jobs above (transcripts and summaries). Playback progress is still written by
-  the desktop app.
+  database are `POST /collections/{id}/refresh` (new episodes only),
+  `POST /tracks/{id}/playback` (playback progress, `app/library_playback.py`)
+  and the AI jobs above (transcripts and summaries). Progress rows use the
+  exact `yyyy-MM-dd HH:mm:ss.SSS` UTC format the iOS app parses back.
+- Two writers now share the iCloud `library.sqlite` (this server and the phone):
+  a write is rejected when the row already holds a newer `updated_at`, but
+  iCloud can still produce conflict copies if both sides write while offline.
 - Baidu and external (RSS) audio both mirror into `POLARBEAR_MEDIA_ROOT`;
   external files are fetched with `curl` when a CDN rejects Python's TLS.
 - Baidu files download asynchronously to `POLARBEAR_MEDIA_ROOT`; the web client

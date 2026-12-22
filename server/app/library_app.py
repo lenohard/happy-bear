@@ -5,9 +5,11 @@ and the web client:
 
     uvicorn app.library_app:app --host 127.0.0.1 --port 8082
 
-Reads come from a read-only snapshot. The only write path is collection refresh
+Reads come from a read-only snapshot. The write paths are collection refresh
 (`POST /v1/library/collections/{id}/refresh`), which appends newly published
-tracks to the shared iCloud library.
+tracks to the shared iCloud library, and playback progress
+(`POST /v1/library/tracks/{id}/playback`), which stores the web client's
+position in the same `playback_states` rows the iOS app uses.
 
 There is no token check: the service is meant to stay on the tailnet
 (`tailscale serve`, tailnet-only). Bind it to 127.0.0.1 and expose it
@@ -39,6 +41,7 @@ from starlette.routing import Mount, Route
 
 from .collection_refresh import CollectionNotFound, CollectionRefreshError, refresh as refresh_collection
 from .library import LibraryStore
+from .library_playback import PlaybackTrackNotFound, PlaybackWriteError, save_playback
 from .library_ai import initialize as initialize_ai
 from .library_ai import router as ai_router
 from .media_mirror import USER_AGENT, MediaMirror, media_type
@@ -147,6 +150,31 @@ def read_playback(track_id: str) -> dict[str, str]:
     if mirror.local_path(track_id) is not None:
         source["localUrl"] = f"/v1/library/tracks/{quote(track_id, safe='')}/audio"
     return source
+
+
+class PlaybackUpdate(BaseModel):
+    position: float
+    duration: float | None = None
+    # Epoch milliseconds of when the client recorded this position; used for the
+    # last-write-wins comparison against what the phone already wrote.
+    at: int | None = None
+
+
+@router.post("/tracks/{track_id}/playback")
+def write_playback(track_id: str, payload: PlaybackUpdate) -> dict[str, Any]:
+    """Store web playback progress in the shared library so iOS picks it up."""
+    try:
+        result = save_playback(store, track_id, payload.position, payload.duration, payload.at)
+    except PlaybackTrackNotFound:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Track not found"})
+    except PlaybackWriteError as exc:
+        raise HTTPException(status_code=409, detail={"code": "PLAYBACK_WRITE_FAILED", "message": str(exc)})
+    status = store.refresh(force=True)
+    if status.error:
+        # The row is already in the shared database; only the read snapshot is
+        # stale, so say so instead of pretending the page is up to date.
+        result = {**result, "snapshotError": status.error}
+    return result
 
 
 def _attachment(filename: str) -> str:
