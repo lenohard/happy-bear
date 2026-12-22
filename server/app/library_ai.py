@@ -455,9 +455,12 @@ class AiService:
             raw["protocol"] = payload.protocol
         if "model" in fields and payload.model is not None:
             model = payload.model.strip()
-            if not model or len(model) > 200:
+            if len(model) > 200:
                 raise _http_error(400, "INVALID_CONFIG", "模型 ID 无效")
-            raw["model"] = model
+            # An empty model keeps the saved one: listing the available models must
+            # not depend on already having a model ID.
+            if model:
+                raw["model"] = model
         if "reasoningEffort" in fields and payload.reasoningEffort is not None:
             effort = payload.reasoningEffort.strip()
             if effort not in {"", "none", "low", "medium", "high"}:

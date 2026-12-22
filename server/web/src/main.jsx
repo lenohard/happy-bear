@@ -104,11 +104,13 @@ function SettingsView() {
     const body = {
       baseUrl: next.baseUrl,
       protocol: next.protocol,
-      model: next.model,
       reasoningEffort: next.reasoningEffort,
       sonioxModel: next.sonioxModel,
       languageHints: hintsText(next.languageHints)
     };
+    // An empty model keeps the saved one, so the list can be fetched before a
+    // model has been chosen.
+    if (String(next.model || '').trim()) body.model = next.model;
     if (keyDirty.current) body.apiKey = apiKeyRef.current;
     if (sonioxDirty.current) body.sonioxApiKey = sonioxKeyRef.current;
     try {
@@ -146,16 +148,26 @@ function SettingsView() {
     schedule(next);
   }
 
+  async function loadModels(done) {
+    // Listing the models must not depend on the save succeeding (for example
+    // while the model field is still empty), so a failed save is only reported.
+    let saveError = '';
+    try { await saveNow(); } catch (err) { saveError = err.message; }
+    try {
+      const data = await apiGet('/v1/library/ai/models');
+      const list = data.models || [];
+      setModels(list);
+      setNote(saveError ? `${done(list.length)}（配置未保存：${saveError}）` : done(list.length));
+    } catch (err) {
+      setNote(err.message);
+    }
+  }
+
   async function refreshModels() {
     setBusy('models');
     setNote('');
     try {
-      await saveNow();
-      const data = await apiGet('/v1/library/ai/models');
-      setModels(data.models || []);
-      setNote(`已刷新 ${(data.models || []).length} 个模型`);
-    } catch (err) {
-      setNote(err.message);
+      await loadModels((count) => `已刷新 ${count} 个模型`);
     } finally {
       setBusy('');
     }
@@ -215,12 +227,7 @@ function SettingsView() {
             setBusy('test');
             setNote('');
             try {
-              await saveNow();
-              const data = await apiGet('/v1/library/ai/models');
-              setModels(data.models || []);
-              setNote(`连接成功 — ${(data.models || []).length} 个模型可用`);
-            } catch (err) {
-              setNote(err.message);
+              await loadModels((count) => `连接成功 — ${count} 个模型可用`);
             } finally {
               setBusy('');
             }
@@ -234,7 +241,7 @@ function SettingsView() {
         <label className="ai-field">
           <span className="ai-field-label">当前模型</span>
           <input value={draft.model} autoComplete="off" spellCheck="false" onChange={(event) => schedule({ ...draft, model: event.target.value })} />
-          <span className="ai-field-note">可在下方列表中点击选用，或手动输入</span>
+          <span className="ai-field-note">可在下方列表中点击选用，或手动输入；留空则保留已保存的模型</span>
         </label>
         <label className="ai-field">
           <span className="ai-field-label">思考强度</span>
