@@ -76,6 +76,8 @@ All under `/v1/library/ai`:
 | `POST /jobs` | `{"trackIds":[…],"type":"transcribe"\|"summary"\|"transcribe_summary","force":false}` |
 | `GET /jobs/{id}` | one job |
 | `POST /jobs/{id}/cancel` · `POST /jobs/{id}/retry` | cancel / re-queue |
+| `DELETE /jobs/{id}` | remove one failed job record |
+| `DELETE /jobs` | `{"ids":[…]}` removes up to 200 failed records in one transaction. Missing or non-failed jobs cancel the whole request. |
 
 The React islands are built from `server/web/src` into `server/web/ai.js`
 (committed, served same-origin, no CDN):

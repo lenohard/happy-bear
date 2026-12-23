@@ -1020,26 +1020,26 @@ button.jump-head:hover .jump-time, button.jump-head:hover b { text-decoration: u
 .ai-model-provider { flex: none; font-size: 11px; color: var(--muted); }
 
 .ai-island .player-controls { margin-bottom: 10px; }
+.ai-task-page { max-width: 1040px; }
+.ai-task-page .ai-page-head { align-items: center; }
 .ai-jobs { display: flex; flex-direction: column; gap: 8px; }
-.ai-job-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 0; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.ai-job-tabs { display: flex; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
 .ai-job-tabs button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; border: 1px solid transparent; background: transparent; color: var(--muted); border-radius: 9px; padding: 0 13px; cursor: pointer; transition: background .15s ease, color .15s ease, border-color .15s ease; }
-.ai-job-tabs button:hover { background: var(--surface-2); color: var(--text); }
-.ai-job-tabs button.active { color: var(--text); border-color: var(--border-strong); background: var(--surface-2); font-weight: 600; }
+.ai-job-tabs button[aria-selected="false"]:hover { background: var(--surface-2); color: var(--text); }
+.ai-job-tabs [aria-selected="true"] { color: var(--accent); background: var(--surface-2); font-weight: 600; }
+.ai-job-tabs [aria-selected="true"] .ai-tab-count { background: var(--accent); color: var(--accent-ink); }
 .ai-tab-count { min-width: 22px; padding: 1px 6px; border-radius: 999px; background: var(--surface-3); color: var(--muted); font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
 .ai-job-panel { min-width: 0; }
-.ai-job-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 12px; }
+.ai-job-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .ai-select-all { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; color: var(--text); font-size: 14px; cursor: pointer; }
 .ai-select-all input, .ai-job-select input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); cursor: pointer; }
-.ai-selected-count, .ai-job-result-count { color: var(--muted); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.ai-job-search { flex: 1 1 210px; min-width: 0; margin-left: auto; }
+.ai-job-search { flex: 1 1 210px; min-width: 0; margin-right: auto; }
 .ai-job-search input { width: 100%; min-height: 42px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 0 12px; background: var(--surface); color: var(--text); }
 .ai-job-search input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
-.ai-job-result-count { margin-left: auto; }
 .ai-feedback { margin: -2px 0 12px; }
 .ai-success { color: #8fd6a8; font-size: 13px; }
-.ai-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: 24px 18px; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface); }
+.ai-empty { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 40px 16px; color: var(--muted); }
 .ai-empty strong { font-size: 15px; }
-.ai-empty span { color: var(--muted); font-size: 13px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .ai-job {
   display: grid;
@@ -1052,25 +1052,33 @@ button.jump-head:hover .jump-time, button.jump-head:hover b { text-decoration: u
 }
 .ai-job strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-job p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+.ai-job .ai-job-error { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--danger); }
 .ai-job .progress { grid-column: 1 / -1; }
 .ai-job-side { display: flex; align-items: center; gap: 6px; }
+.ai-job-side:empty { display: none; }
 .ai-job-side > span { font-size: 12px; color: var(--muted); min-width: 36px; text-align: right; }
 .ai-job.selectable { grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; }
 .ai-job-select { display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; cursor: pointer; }
 .ai-job.selected { border-color: #756044; background: #211f1b; }
-.ai-job.selectable > .progress { grid-column: 1 / -1; }
-.ai-job:hover { border-color: var(--border-strong); }
+.ai-job:hover:not(.selected) { border-color: var(--border-strong); }
 
 /* Fixed-height dialog: height equals max-height and the body scrolls. */
-.ai-modal-root {
+.ai-modal-root::backdrop { background: rgba(4, 6, 10, .72); }
+.ai-modal-root[open] {
   position: fixed;
   inset: 0;
-  z-index: 70;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: none;
+  color: var(--text);
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: calc(20px + var(--safe-top)) calc(20px + var(--safe-right)) calc(20px + var(--safe-bottom)) calc(20px + var(--safe-left));
-  background: rgba(4, 6, 10, .72);
 }
 .ai-modal {
   display: flex;
@@ -1107,13 +1115,16 @@ button.jump-head:hover .jump-time, button.jump-head:hover b { text-decoration: u
 @media (max-width: 620px) {
   .ai-browser-controls { flex-wrap: wrap; }
   .ai-browser-controls span { flex: 1 1 100%; margin-left: 0; }
-  .ai-job { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 620px), (min-width: 721px) and (max-width: 940px) {
+  .ai-job { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .ai-job-side { flex-wrap: wrap; }
-  .ai-job.selectable { grid-template-columns: auto minmax(0, 1fr); }
+  .ai-job.selectable { grid-template-columns: auto minmax(0, 1fr); padding-left: 4px; column-gap: 4px; }
   .ai-job.selectable .ai-job-side { grid-column: 2; }
-  .ai-job-tools { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 7px 10px; }
-  .ai-job-tools .ai-job-search { grid-column: 1 / -1; width: 100%; margin: 0; }
-  .ai-job-tools .ai-job-result-count { grid-column: 1 / -1; justify-self: end; margin-left: 0; }
-  .ai-job-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-  .ai-job-tabs button { justify-content: space-between; }
+  .ai-job-tools { justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .ai-job-search { flex-basis: 100%; }
+  .ai-job-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+  .ai-job-tabs button { padding: 6px 0; flex-direction: column; gap: 3px; font-size: 14px; }
+  .ai-job-side .btn { padding: 0 10px; }
 }

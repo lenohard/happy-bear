@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { apiDelete, apiGet, apiPost, apiPut } from './api.js';
 
 const DASH_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
@@ -34,21 +34,24 @@ function hintsText(value) {
 }
 
 function Modal({ title, children, onClose, tall }) {
-  useEffect(() => {
-    const onKey = (event) => { if (event.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  const dialogRef = useRef(null);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
   return (
-    <div className="ai-modal-root" onClick={onClose}>
-      <div className={`ai-modal${tall ? ' tall' : ''}`} role="dialog" aria-modal="true" aria-label={title} onClick={(event) => event.stopPropagation()}>
+    <dialog ref={dialogRef} className="ai-modal-root" aria-label={title}
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <div className={`ai-modal${tall ? ' tall' : ''}`}>
         <div className="ai-modal-head">
           <h2>{title}</h2>
           <button className="icon-btn" type="button" onClick={onClose} aria-label="关闭">✕</button>
         </div>
         <div className="ai-modal-body">{children}</div>
       </div>
-    </div>
+    </dialog>
   );
 }
 
@@ -301,6 +304,7 @@ function SettingsView() {
 function JobList({ jobs, loaded = true, onChanged, onRefresh, selectable = false, selectedIds = new Set(), onSelect }) {
   const [confirm, setConfirm] = useState(null);
   const [deleteJob, setDeleteJob] = useState(null);
+  const [deleting, setDeleting] = useState(false);
   const [detail, setDetail] = useState(null);
   const seen = useRef(null);
   useEffect(() => {
@@ -328,13 +332,16 @@ function JobList({ jobs, loaded = true, onChanged, onRefresh, selectable = false
   }
 
   async function removeFailed(job) {
+    if (deleting) return;
+    setDeleting(true);
     try {
       await apiDelete(`/v1/library/ai/jobs/${job.id}`);
-      setDeleteJob(null);
-      if (onRefresh) onRefresh();
     } catch (err) {
-      setDeleteJob(null);
       setDetail({ title: '操作失败', body: err.message });
+    } finally {
+      setDeleteJob(null);
+      setDeleting(false);
+      if (onRefresh) onRefresh();
     }
   }
 
@@ -343,6 +350,8 @@ function JobList({ jobs, loaded = true, onChanged, onRefresh, selectable = false
     <div className="ai-jobs">
       {jobs.map((job) => {
         const percent = Math.round((job.progress || 0) * 1000) / 10;
+        const active = job.status === 'queued' || job.status === 'running';
+        const status = STATUS_LABEL[job.status] || job.status;
         return (
         <article key={job.id} className={`ai-job${selectable ? ' selectable' : ''}${selectedIds.has(job.id) ? ' selected' : ''}`}>
           {selectable ? (
@@ -351,18 +360,18 @@ function JobList({ jobs, loaded = true, onChanged, onRefresh, selectable = false
             </label>
           ) : null}
           <div>
-            <strong>{job.trackTitle || job.trackId}</strong>
-            <p>{TYPE_LABEL[job.type] || job.type} · {STATUS_LABEL[job.status] || job.status}{job.phase ? ` · ${job.phase}` : ''}</p>
-            {job.error ? <p className="ai-error">{job.error}</p> : null}
+            <strong title={job.trackTitle || job.trackId}>{job.trackTitle || job.trackId}</strong>
+            <p>{TYPE_LABEL[job.type] || job.type} · {status}{job.phase && job.phase !== status ? ` · ${job.phase}` : ''}</p>
+            {job.error ? <p className="ai-error ai-job-error">{job.error}</p> : null}
           </div>
           <div className="ai-job-side">
-            <span>{percent}%</span>
-            {job.status === 'queued' || job.status === 'running' ? <button className="btn btn-sm" type="button" onClick={() => setConfirm(job)}>取消</button> : null}
+            {active ? <span>{percent}%</span> : null}
+            {active ? <button className="btn btn-sm" type="button" onClick={() => setConfirm(job)}>取消</button> : null}
             {job.status === 'failed' || job.status === 'canceled' ? <button className="btn btn-sm" type="button" onClick={() => act(`/v1/library/ai/jobs/${job.id}/retry`)}>重试</button> : null}
-            {job.status === 'failed' ? <button className="btn btn-sm" type="button" onClick={() => setDeleteJob(job)}>删除</button> : null}
+            {job.status === 'failed' ? <button className="btn btn-sm btn-danger" type="button" onClick={() => setDeleteJob(job)}>删除</button> : null}
             {job.error ? <button className="btn btn-sm btn-ghost" type="button" onClick={() => setDetail({ title: '任务错误', body: job.error })}>详情</button> : null}
           </div>
-          <div className="progress" aria-hidden="true"><i style={{ width: `${percent}%` }} /></div>
+          {active ? <div className="progress" aria-hidden="true"><i style={{ width: `${percent}%` }} /></div> : null}
         </article>
         );
       })}
@@ -376,11 +385,11 @@ function JobList({ jobs, loaded = true, onChanged, onRefresh, selectable = false
         </Modal>
       ) : null}
       {deleteJob ? (
-        <Modal title="删除失败任务" onClose={() => setDeleteJob(null)}>
+        <Modal title="删除失败任务" onClose={() => { if (!deleting) setDeleteJob(null); }}>
           <p>删除「{deleteJob.trackTitle || deleteJob.trackId}」的失败任务记录？</p>
           <div className="ai-actions">
-            <button className="btn btn-sm" type="button" onClick={() => setDeleteJob(null)}>返回</button>
-            <button className="btn btn-sm btn-danger" type="button" onClick={() => removeFailed(deleteJob)}>删除记录</button>
+            <button className="btn btn-sm" type="button" disabled={deleting} onClick={() => setDeleteJob(null)}>返回</button>
+            <button className="btn btn-sm btn-danger" type="button" disabled={deleting} onClick={() => removeFailed(deleteJob)}>{deleting ? '删除中…' : '删除记录'}</button>
           </div>
         </Modal>
       ) : null}
@@ -398,58 +407,101 @@ function useJobs(trackId) {
   const jobs = raw || [];
   const [error, setError] = useState('');
   const active = jobs.some((job) => job.status === 'queued' || job.status === 'running');
+  const requestId = useRef(0);
+  const reload = useCallback(async () => {
+    // An older poll can finish after the refresh following a deletion.
+    const id = ++requestId.current;
+    try {
+      const data = await apiGet('/v1/library/ai/jobs', trackId ? { trackId } : undefined);
+      if (id !== requestId.current) return;
+      setJobs(data.jobs || []);
+      setError('');
+    } catch (err) {
+      if (id === requestId.current) setError(err.message);
+    }
+  }, [trackId]);
+
   useEffect(() => {
-    let live = true;
-    let timer = 0;
-    const load = () => apiGet('/v1/library/ai/jobs', trackId ? { trackId } : undefined).then((data) => {
-      if (live) { setJobs(data.jobs || []); setError(''); }
-    }).catch((err) => { if (live) setError(err.message); });
-    load();
-    const tick = () => { timer = window.setTimeout(async () => { await load(); if (live) tick(); }, active ? 2000 : 8000); };
-    tick();
-    return () => { live = false; window.clearTimeout(timer); };
-  }, [trackId, active]);
-  return {
-    jobs,
-    loaded: raw !== null,
-    error,
-    reload: () => apiGet('/v1/library/ai/jobs', trackId ? { trackId } : undefined).then((data) => setJobs(data.jobs || [])).catch((err) => setError(err.message))
-  };
+    let stopped = false;
+    let timer;
+    async function poll() {
+      await reload();
+      if (!stopped) timer = window.setTimeout(poll, active ? 2000 : 8000);
+    }
+    poll();
+    return () => {
+      stopped = true;
+      requestId.current++;
+      window.clearTimeout(timer);
+    };
+  }, [reload, active]);
+  return { jobs, loaded: raw !== null, error, reload };
 }
+
+const JOB_TABS = [
+  { id: 'active', label: '进行中', matches: (job) => job.status === 'queued' || job.status === 'running' },
+  { id: 'succeeded', label: '成功', matches: (job) => job.status === 'succeeded' },
+  { id: 'failed', label: '失败', matches: (job) => job.status === 'failed' },
+  { id: 'canceled', label: '已取消', matches: (job) => job.status === 'canceled' },
+];
 
 function JobsView() {
   const { jobs, loaded, error, reload } = useJobs();
-  const [tab, setTab] = useState('active');
+  const [tab, setTab] = useState(null);
   const [query, setQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState(() => new Set());
-  const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [pendingIds, setPendingIds] = useState(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
   const selectAllRef = useRef(null);
-  const tabs = [
-    { id: 'active', label: '进行中', matches: (job) => job.status === 'queued' || job.status === 'running' },
-    { id: 'succeeded', label: '成功', matches: (job) => job.status === 'succeeded' },
-    { id: 'failed', label: '失败', matches: (job) => job.status === 'failed' },
-    { id: 'canceled', label: '已取消', matches: (job) => job.status === 'canceled' },
-  ];
-  const selected = tabs.find((item) => item.id === tab);
+  const selected = JOB_TABS.find((item) => item.id === tab) || JOB_TABS[0];
   const tabJobs = jobs.filter(selected.matches);
   const normalizedQuery = query.trim().toLocaleLowerCase();
-  const visible = tabJobs.filter((job) => !normalizedQuery || [job.trackTitle, job.trackId, TYPE_LABEL[job.type], job.error, job.phase].join(' ').toLocaleLowerCase().includes(normalizedQuery));
+  const visible = normalizedQuery ? tabJobs.filter((job) =>
+    [job.trackTitle, job.trackId, TYPE_LABEL[job.type], job.error, job.phase]
+      .join(' ').toLocaleLowerCase().includes(normalizedQuery)
+  ) : tabJobs;
   const selectedVisible = visible.filter((job) => selectedIds.has(job.id));
-  const selectedJobs = jobs.filter((job) => job.status === 'failed' && selectedIds.has(job.id));
   const allVisibleSelected = visible.length > 0 && selectedVisible.length === visible.length;
+
+  useEffect(() => {
+    if (loaded && !tab) {
+      const first = JOB_TABS.find((item) => jobs.some(item.matches));
+      setTab(first?.id || 'active');
+    }
+  }, [jobs, loaded, tab]);
 
   useEffect(() => {
     if (selectAllRef.current) selectAllRef.current.indeterminate = selectedVisible.length > 0 && !allVisibleSelected;
   }, [selectedVisible.length, allVisibleSelected]);
 
-  useEffect(() => {
-    if (tab !== 'failed') {
-      setSelectedIds(new Set());
-      setQuery('');
+  function filterJobs(value) {
+    setQuery(value);
+    setSelectedIds(new Set());
+    setFeedback('');
+  }
+
+  function changeTab(id) {
+    if (id === tab) return;
+    setTab(id);
+    filterJobs('');
+  }
+
+  function navigateTabs(event) {
+    const index = JOB_TABS.indexOf(selected);
+    const count = JOB_TABS.length;
+    let next;
+    switch (event.key) {
+      case 'ArrowRight': next = (index + 1) % count; break;
+      case 'ArrowLeft': next = (index + count - 1) % count; break;
+      case 'Home': next = 0; break;
+      case 'End': next = count - 1; break;
+      default: return;
     }
-  }, [tab]);
+    event.preventDefault();
+    event.currentTarget.children[next].focus();
+    changeTab(JOB_TABS[next].id);
+  }
 
   function toggleSelected(id) {
     setSelectedIds((current) => {
@@ -461,83 +513,77 @@ function JobsView() {
   }
 
   function toggleAllVisible() {
-    setSelectedIds((current) => {
-      const next = new Set(current);
-      if (allVisibleSelected) visible.forEach((job) => next.delete(job.id));
-      else visible.forEach((job) => next.add(job.id));
-      return next;
-    });
+    setSelectedIds(new Set(allVisibleSelected ? [] : visible.map((job) => job.id)));
   }
 
   async function deleteSelected() {
-    if (!selectedJobs.length) return;
+    if (deleteBusy || !pendingIds?.length) return;
     setDeleteBusy(true);
     setFeedback('');
     try {
-      const result = await apiDelete('/v1/library/ai/jobs', { ids: selectedJobs.map((job) => job.id) });
-      setSelectedIds((current) => {
-        const next = new Set(current);
-        selectedJobs.forEach((job) => next.delete(job.id));
-        return next;
-      });
-      await reload();
-      setDeleteConfirm(false);
+      const result = await apiDelete('/v1/library/ai/jobs', { ids: pendingIds });
+      setSelectedIds(new Set());
       setFeedback(`已删除 ${result.deleted} 条失败任务记录。`);
     } catch (err) {
       setFeedback(`删除失败：${err.message}`);
     } finally {
+      setPendingIds(null);
+      await reload();
       setDeleteBusy(false);
     }
   }
 
   return (
-    <div className="ai-settings">
+    <div className="ai-settings ai-task-page">
       <div className="ai-page-head">
-        <div>
-          <h1>AI 任务</h1>
-          <p>转录、摘要和转录后摘要都在这里排队。服务重启后未完成的任务会继续。</p>
-        </div>
+        <h1>AI 任务</h1>
+        {jobs.length === 200 ? <p>最近 200 条记录</p> : null}
       </div>
       {error ? <p className="ai-error">{error}</p> : null}
-      <div className="ai-job-tabs" role="tablist" aria-label="任务状态">
-        {tabs.map((item) => (
-          <button key={item.id} id={`ai-tab-${item.id}`} type="button" role="tab" aria-controls="ai-job-panel" aria-selected={tab === item.id} className={tab === item.id ? 'active' : ''} onClick={() => setTab(item.id)}>
+      <div className="ai-job-tabs" role="tablist" aria-label="任务状态" onKeyDown={navigateTabs}>
+        {JOB_TABS.map((item) => (
+          <button key={item.id} id={`ai-tab-${item.id}`} type="button" role="tab"
+            aria-controls="ai-job-panel" aria-selected={selected.id === item.id}
+            tabIndex={selected.id === item.id ? 0 : -1}
+            onClick={() => changeTab(item.id)}>
             <span>{item.label}</span><span className="ai-tab-count">{jobs.filter(item.matches).length}</span>
           </button>
         ))}
       </div>
-      <section id="ai-job-panel" className="ai-job-panel" role="tabpanel" aria-labelledby={`ai-tab-${tab}`}>
-        <div className="ai-job-tools">
-          {tab === 'failed' ? (
-            <>
-              <label className="ai-select-all">
-                <input ref={selectAllRef} type="checkbox" checked={allVisibleSelected} disabled={!visible.length} onChange={toggleAllVisible} />
-                <span>全选当前列表</span>
-              </label>
-              <span className="ai-selected-count">已选 {selectedJobs.length} 项</span>
-              <button className="btn btn-sm btn-danger" type="button" disabled={!selectedJobs.length} onClick={() => setDeleteConfirm(true)}>删除所选</button>
-              <label className="ai-job-search">
-                <span className="sr-only">搜索失败任务</span>
-                <input value={query} placeholder="搜索曲目或错误信息" onChange={(event) => setQuery(event.target.value)} />
-              </label>
-            </>
-          ) : null}
-          <span className="ai-job-result-count">显示 {visible.length} / {tabJobs.length} 项</span>
-        </div>
+      <section id="ai-job-panel" className="ai-job-panel" role="tabpanel" aria-labelledby={`ai-tab-${selected.id}`}>
+        {tab === 'failed' && (tabJobs.length > 0 || query) ? (
+          <div className="ai-job-tools">
+            <label className="ai-job-search">
+              <span className="sr-only">搜索失败任务</span>
+              <input type="search" value={query} placeholder="搜索曲目或错误信息" onChange={(event) => filterJobs(event.target.value)} />
+            </label>
+            <label className="ai-select-all">
+              <input ref={selectAllRef} type="checkbox" checked={allVisibleSelected} disabled={!visible.length} onChange={toggleAllVisible} />
+              <span>全选{normalizedQuery ? '结果' : ''}（{visible.length}）</span>
+            </label>
+            <button className="btn btn-sm btn-danger" type="button" disabled={!selectedVisible.length || deleteBusy}
+              onClick={() => setPendingIds(selectedVisible.map((job) => job.id))}>
+              删除所选{selectedVisible.length ? `（${selectedVisible.length}）` : ''}
+            </button>
+          </div>
+        ) : null}
         {feedback ? <p className={feedback.startsWith('删除失败') ? 'ai-error ai-feedback' : 'ai-success ai-feedback'} role="status" aria-live="polite">{feedback}</p> : null}
-      {visible.length ? <JobList jobs={visible} loaded={loaded} onRefresh={reload} selectable={tab === 'failed'} selectedIds={selectedIds} onSelect={toggleSelected} /> : (
+        {visible.length ? (
+          <JobList key={tab} jobs={visible} loaded={loaded} onRefresh={reload} selectable={tab === 'failed'}
+            selectedIds={selectedIds} onSelect={toggleSelected} />
+        ) : !error ? (
           <div className="ai-empty">
             <strong>{loaded ? (normalizedQuery ? '没有匹配的任务' : `暂无${selected.label}任务`) : '正在加载任务…'}</strong>
-            <span>{normalizedQuery ? '试试曲目名称或错误信息中的其他关键词。' : '任务状态变化后会自动更新。'}</span>
+            {normalizedQuery ? <button type="button" className="btn btn-sm" onClick={() => filterJobs('')}>清除搜索</button> : null}
           </div>
-        )}
+        ) : null}
       </section>
-      {deleteConfirm ? (
-        <Modal title="批量删除失败任务" onClose={() => { if (!deleteBusy) setDeleteConfirm(false); }}>
-          <p>将删除当前选中的 {selectedJobs.length} 条失败任务记录。曲目的转录和摘要不会受影响。</p>
+      {pendingIds ? (
+        <Modal title="批量删除失败任务" onClose={() => { if (!deleteBusy) setPendingIds(null); }}>
+          <p>确认删除选中的 {pendingIds.length} 条失败记录？曲目的转录和摘要会保留。</p>
           <div className="ai-actions">
-            <button className="btn btn-sm" type="button" disabled={deleteBusy} onClick={() => setDeleteConfirm(false)}>返回</button>
-            <button className="btn btn-sm btn-danger" type="button" disabled={deleteBusy} onClick={deleteSelected}>{deleteBusy ? '删除中…' : `删除 ${selectedJobs.length} 条记录`}</button>
+            <button className="btn btn-sm" type="button" disabled={deleteBusy} onClick={() => setPendingIds(null)}>返回</button>
+            <button className="btn btn-sm btn-danger" type="button" disabled={deleteBusy} onClick={deleteSelected}>{deleteBusy ? '删除中…' : `删除 ${pendingIds.length} 条记录`}</button>
           </div>
         </Modal>
       ) : null}

@@ -612,13 +612,7 @@ class AiService:
         return self._public_job(updated)
 
     def delete_failed(self, job_id: str) -> dict[str, Any]:
-        with self._db() as db:
-            row = db.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone()
-            if row is None:
-                raise _http_error(404, "NOT_FOUND", "任务不存在")
-            if row["status"] != "failed":
-                raise _http_error(409, "JOB_NOT_FAILED", "只能删除失败的任务")
-            db.execute("DELETE FROM jobs WHERE id=? AND status='failed'", (job_id,))
+        self.delete_failed_many([job_id])
         return {"deleted": True}
 
     def delete_failed_many(self, job_ids: list[str]) -> dict[str, Any]:
@@ -629,24 +623,26 @@ class AiService:
             raise _http_error(400, "INVALID_JOB", "一次最多删除 200 条任务")
         placeholders = ",".join("?" for _ in unique)
         with self._db() as db:
+            # Keep the status check and delete atomic against a concurrent retry.
+            db.execute("BEGIN IMMEDIATE")
             rows = db.execute(
-                f"SELECT id, status FROM jobs WHERE id IN ({placeholders})",
+                f"SELECT status FROM jobs WHERE id IN ({placeholders})",
                 unique,
             ).fetchall()
-            found = {row["id"]: row["status"] for row in rows}
-            if len(found) != len(unique):
+            if len(rows) != len(unique):
                 raise _http_error(404, "NOT_FOUND", "部分任务不存在，请刷新后重试")
-            if any(status != "failed" for status in found.values()):
+            if any(row["status"] != "failed" for row in rows):
                 raise _http_error(409, "JOB_NOT_FAILED", "只能删除失败的任务，请刷新后重试")
-            db.execute(
+            deleted = db.execute(
                 f"DELETE FROM jobs WHERE id IN ({placeholders}) AND status='failed'",
                 unique,
-            )
-        return {"deleted": len(unique)}
+            ).rowcount
+        return {"deleted": deleted}
 
     def retry(self, job_id: str) -> dict[str, Any]:
         now = _now()
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
             if row is None:
                 raise _http_error(404, "NOT_FOUND", "任务不存在")
