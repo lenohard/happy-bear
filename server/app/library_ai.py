@@ -63,6 +63,10 @@ class JobCreate(BaseModel):
     force: bool = False
 
 
+class JobDelete(BaseModel):
+    ids: list[str] = Field(default_factory=list)
+
+
 class Cancelled(Exception):
     pass
 
@@ -606,6 +610,39 @@ class AiService:
         if proc is not None and proc.poll() is None:
             proc.kill()
         return self._public_job(updated)
+
+    def delete_failed(self, job_id: str) -> dict[str, Any]:
+        with self._db() as db:
+            row = db.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if row is None:
+                raise _http_error(404, "NOT_FOUND", "任务不存在")
+            if row["status"] != "failed":
+                raise _http_error(409, "JOB_NOT_FAILED", "只能删除失败的任务")
+            db.execute("DELETE FROM jobs WHERE id=? AND status='failed'", (job_id,))
+        return {"deleted": True}
+
+    def delete_failed_many(self, job_ids: list[str]) -> dict[str, Any]:
+        unique = list(dict.fromkeys(job_id for job_id in job_ids if job_id))
+        if not unique:
+            raise _http_error(400, "INVALID_JOB", "请先选择失败的任务")
+        if len(unique) > 200:
+            raise _http_error(400, "INVALID_JOB", "一次最多删除 200 条任务")
+        placeholders = ",".join("?" for _ in unique)
+        with self._db() as db:
+            rows = db.execute(
+                f"SELECT id, status FROM jobs WHERE id IN ({placeholders})",
+                unique,
+            ).fetchall()
+            found = {row["id"]: row["status"] for row in rows}
+            if len(found) != len(unique):
+                raise _http_error(404, "NOT_FOUND", "部分任务不存在，请刷新后重试")
+            if any(status != "failed" for status in found.values()):
+                raise _http_error(409, "JOB_NOT_FAILED", "只能删除失败的任务，请刷新后重试")
+            db.execute(
+                f"DELETE FROM jobs WHERE id IN ({placeholders}) AND status='failed'",
+                unique,
+            )
+        return {"deleted": len(unique)}
 
     def retry(self, job_id: str) -> dict[str, Any]:
         now = _now()
@@ -1286,3 +1323,13 @@ def cancel_job(job_id: str) -> dict[str, Any]:
 @router.post("/jobs/{job_id}/retry")
 def retry_job(job_id: str) -> dict[str, Any]:
     return service().retry(job_id)
+
+
+@router.delete("/jobs/{job_id}")
+def delete_job(job_id: str) -> dict[str, Any]:
+    return service().delete_failed(job_id)
+
+
+@router.delete("/jobs")
+def delete_jobs(payload: JobDelete) -> dict[str, Any]:
+    return service().delete_failed_many(payload.ids)

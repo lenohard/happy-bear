@@ -59,3 +59,4 @@ async function request(method, path, body) {
 export const apiGet = (path, params) => request('GET', buildUrl(path, params));
 export const apiPost = (path, body) => request('POST', path, body);
 export const apiPut = (path, body) => request('PUT', path, body);
+export const apiDelete = (path, body) => request('DELETE', path, body);
